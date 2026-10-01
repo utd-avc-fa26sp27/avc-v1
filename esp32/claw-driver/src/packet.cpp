@@ -32,7 +32,7 @@ bool consumeThruPreamble() {
 			// Wasn't part 2, loop as normal
 		}
 	}
-	Serial.println("Warning: Invalid preamble received / not a packet");
+	Serial.println("Warning: Couldn't locate preamble");
 	return false;
 }
 

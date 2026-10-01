@@ -38,13 +38,17 @@ void loop() {
     Packet pkt;
     if(readPacket(pkt)) {
         currCommand = pkt.payload[0];
-        Serial.println("====RECEIVE PACKET====");
+        Serial.println("=========RECEIVE PACKET=========");
         Serial.printf("Preamble: 0x%02X 0x%02X\n", pkt.header.preamble[0], pkt.header.preamble[1]);
         Serial.printf("Payload size: %u\n", (unsigned int)pkt.header.payloadSize);
         Serial.printf("Sequence: %u\n", (unsigned int)pkt.header.sequence);
         Serial.printf("CRC: %u\n", (unsigned int)pkt.header.crc);
-        Serial.printf("-------Payload-------\n%s\n", (char*)pkt.payload);
-        Serial.println("======END PACKET======");
+        Serial.printf("------------Payload-------------");
+        for(int i = 0; i < pkt.header.payloadSize; ++i) {
+            if(i % 32 == 0) Serial.println();
+            Serial.printf("%c", (char)pkt.payload[i]);
+        }
+        Serial.println("\n===========END PACKET===========\n");
     }
 
     // Process commands
