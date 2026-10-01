@@ -7,6 +7,9 @@
 
 #include "packet.hpp"
 
+/**
+ * Called when packet parsing fails or packet is otherwise invalid
+ */
 void onInvalidPacket() {
 	Serial.println("NAK");
 }
@@ -29,42 +32,48 @@ bool consumeThruPreamble() {
 			// Wasn't part 2, loop as normal
 		}
 	}
+	Serial.println("Warning: Invalid preamble received / not a packet");
 	return false;
 }
 
+/**
+ * Reads the next available packet and places its data in pkt
+ * @param pkt the packet we want to put data into
+ * @return `true` if packet successfully read, `false` if not
+ */
 bool readPacket(Packet &pkt) {
 
-	if(Serial.available() >= sizeof(PacketHeader)) {
+	if(Serial.available() < sizeof(PacketHeader))
+		return false;
 
-		// Search for preamble & consume it
-		consumeThruPreamble();
+	// Search for preamble & consume it
+	if(!consumeThruPreamble())
+		return false;
 
-		// We have a valid preamble at this point: Load in rest of packet header
-		// (using offsets in a struct is probably dangerous, but it should work for now)
-		Serial.readBytes(
-			reinterpret_cast<char*>(&pkt.header) + sizeof(pkt.header.preamble), 
-			sizeof(PacketHeader) - sizeof(pkt.header.preamble)
-		);
+	// We have a valid preamble at this point: Load in rest of packet header
+	// (using offsets in a struct is probably dangerous, but it should work for now)
+	Serial.readBytes(
+		reinterpret_cast<char*>(&pkt.header) + sizeof(pkt.header.preamble), 
+		sizeof(PacketHeader) - sizeof(pkt.header.preamble)
+	);
 
-		/* Validate header */
+	/* Validate header */
 
-		// Check if payload size is invalid
-		if(pkt.header.payloadSize > MAX_PAYLOAD_BYTES) {
-			onInvalidPacket();
-			return false;
-		}
+	// Check if payload size is invalid
+	if(pkt.header.payloadSize > MAX_PAYLOAD_BYTES) {
+		onInvalidPacket();
+		return false;
+	}
 
-		// Load in packet body
-		Serial.readBytes(pkt.payload, pkt.header.payloadSize);
+	// Load in packet body
+	Serial.readBytes(pkt.payload, pkt.header.payloadSize);
 
-		// TODO: Validate checksum
+	// TODO: Validate checksum
 
-		
-		// Ack sequence number back
-		Serial.printf("%u", pkt.header.sequence);
+	
+	// Ack sequence number back
+	Serial.printf("ACK%u\n", pkt.header.sequence);
 
-		return true;
-
-    } else return false;
+	return true;
 
 }

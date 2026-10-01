@@ -17,7 +17,8 @@
 // Warning to future devs: don't forget about struct padding if you modify this header
 #pragma pack(push, 1)
 struct PacketHeader {
-    uint16_t preamble = 0xAAAB;     	// 1010 1010 1010 1011
+    // Leave as array to make it endian-agnostic (although packets should be little-endian like the esp32)
+    uint8_t preamble[2] = { PREAMBLE_PART1, PREAMBLE_PART2 };     	// 1010 1010 1010 1011
     uint16_t payloadSize;
 	uint16_t sequence;
     uint16_t crc;
