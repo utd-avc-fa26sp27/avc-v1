@@ -32,5 +32,6 @@ struct Packet {
 };
 
 bool readPacket(Packet &pkt);
+void printPacket(Packet pkt);
 
 #endif
