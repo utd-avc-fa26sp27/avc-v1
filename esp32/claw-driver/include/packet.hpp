@@ -38,7 +38,7 @@ public:
     bool sendPacket();
     void printPacket();
 
-    void setPayload(uint8_t payload[MAX_PAYLOAD_BYTES], uint16_t size);
+    void setPayload(const uint8_t payload[MAX_PAYLOAD_BYTES], uint16_t size);
     void setPayload(const char* str);
 
     uint8_t *getPayload();
