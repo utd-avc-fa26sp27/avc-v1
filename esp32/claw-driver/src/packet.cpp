@@ -117,7 +117,7 @@ void Packet::printPacket() {
 	Serial.println("\n===========END PACKET===========\n");
 }
 
-void Packet::setPayload(uint8_t *payload, uint16_t size) {
+void Packet::setPayload(const uint8_t *payload, uint16_t size) {
 	for(size_t i = 0; i < size; ++i) {
 		this->m_payload[i] = payload[i];
 	}
@@ -125,8 +125,7 @@ void Packet::setPayload(uint8_t *payload, uint16_t size) {
 }
 
 void Packet::setPayload(const char* str) {
-	this->setPayload(reinterpret_cast<uint8_t *>(&str), strlen(str));
-	Serial.printf("Debug: packet body: %s", getPayloadString());
+	this->setPayload(reinterpret_cast<const uint8_t *>(str), strlen(str));
 }
 
 uint8_t *Packet::getPayload() {
@@ -134,7 +133,7 @@ uint8_t *Packet::getPayload() {
 }
 
 const char *Packet::getPayloadString() {
-	return reinterpret_cast<const char *>(this->getPayload());
+	return reinterpret_cast<char *>(this->getPayload());
 }
 
 uint16_t Packet::getPayloadSize() {
