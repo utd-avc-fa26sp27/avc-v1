@@ -42,6 +42,7 @@ public:
     void setPayload(const char* str);
 
     uint8_t *getPayload();
+    const char *getPayloadString();
     uint16_t getPayloadSize();
 
 };
