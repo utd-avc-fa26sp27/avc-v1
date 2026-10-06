@@ -126,10 +126,15 @@ void Packet::setPayload(uint8_t *payload, uint16_t size) {
 
 void Packet::setPayload(const char* str) {
 	this->setPayload(reinterpret_cast<uint8_t *>(&str), strlen(str));
+	Serial.printf("Debug: packet body: %s", getPayloadString());
 }
 
 uint8_t *Packet::getPayload() {
 	return this->m_payload;
+}
+
+const char *Packet::getPayloadString() {
+	return reinterpret_cast<const char *>(this->getPayload());
 }
 
 uint16_t Packet::getPayloadSize() {

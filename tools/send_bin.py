@@ -11,6 +11,8 @@ if len(sys.argv) == 2:
     FILE = sys.argv[1]
 
 ser = serial.Serial(PORT, BAUD, timeout=0.1)
+ser.dtr = False
+ser.rts = False
 time.sleep(2)
 ser.reset_input_buffer()
 

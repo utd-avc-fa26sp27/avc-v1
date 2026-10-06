@@ -7,28 +7,27 @@
 
 #include "packet.hpp"
 
-#include <Servo.h>
+#include <ESP32Servo.h>
 
 #define PINOUT_SERVO 16     // GPIO pin for the servo PWM output
 #define BAUD_RATE 9600      // Please set this to the desired rate in bits/sec (set to 115200bps in prod)
 
-static Servo claw;
+static const int FULL_OPEN_US = 500;
+static const int FULL_CLOSE_US = 2500;
 
-static char currCommand = '\0';
+static Servo claw;
 
 void setup() {
 
     // For communication between self and jetson
     Serial.begin(BAUD_RATE);
 
-    // Set the servo pin to PINOUT_SERVO
-    if(claw.attach(PINOUT_SERVO) == INVALID_SERVO) {
-        Serial.println("Critical Error: Could not initialize PINOUT_SERVO");
-        return;
-    }
+    claw.setPeriodHertz(50);
+    claw.attach(PINOUT_SERVO, FULL_OPEN_US, FULL_CLOSE_US);
 
-    // default to close on (re)boot
-    claw.write(0);
+    claw.writeMicroseconds(FULL_CLOSE_US);
+
+    Serial.println("ready");
 
 }
 
@@ -36,35 +35,22 @@ void loop() {
 
     // WIP: untested
     Packet pktIn;
-    if(pktIn.readPacket()) {
-        currCommand = pktIn.getPayload()[0];
-        pktIn.printPacket();
+    if(!pktIn.readPacket()) {
+        return;
     }
+
+    String cmd = pktIn.getPayloadString();
+    Serial.printf("cmd: '%s'\n", cmd.c_str());
 
     Packet pktOut;
-
-    // Process commands
-    switch(currCommand) {
-        // Claw commanded to be open
-    case 'o':
-    case 'O':
-        claw.write(180);    // set servo position to 180 degrees
-        pktOut.setPayload("arm_opened");
+    if(cmd.equals("open")) {
+        claw.writeMicroseconds(FULL_OPEN_US);
+        pktOut.setPayload("claw_opened");
         pktOut.sendPacket();
-        break;
-        // Claw commanded to be closed
-    case 'c':
-    case 'C':
-        claw.write(0);      // set servo position to 0 degrees
-        pktOut.setPayload("arm_closed");
+    } else if(cmd.equals("close")) {
+        claw.writeMicroseconds(FULL_CLOSE_US);
+        pktOut.setPayload("claw_closed");
         pktOut.sendPacket();
-        break;
-    default:
-        currCommand = '\0';
-        break;
     }
-
-    // reset current command to avoid repetition
-    currCommand = '\0';
 
 }
