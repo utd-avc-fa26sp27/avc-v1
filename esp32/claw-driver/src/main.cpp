@@ -35,11 +35,13 @@ void setup() {
 void loop() {
 
     // WIP: untested
-    Packet pkt;
-    if(readPacket(pkt)) {
-        currCommand = pkt.payload[0];
-        printPacket(pkt);
+    Packet pktIn;
+    if(pktIn.readPacket()) {
+        currCommand = pktIn.getPayload()[0];
+        pktIn.printPacket();
     }
+
+    Packet pktOut;
 
     // Process commands
     switch(currCommand) {
@@ -47,13 +49,15 @@ void loop() {
     case 'o':
     case 'O':
         claw.write(180);    // set servo position to 180 degrees
-        Serial.println("set_open");
+        pktOut.setPayload("arm_opened");
+        pktOut.sendPacket();
         break;
         // Claw commanded to be closed
     case 'c':
     case 'C':
         claw.write(0);      // set servo position to 0 degrees
-        Serial.println("set_close");
+        pktOut.setPayload("arm_closed");
+        pktOut.sendPacket();
         break;
     default:
         currCommand = '\0';
@@ -61,6 +65,6 @@ void loop() {
     }
 
     // reset current command to avoid repetition
-    //currCommand = '\0';
+    currCommand = '\0';
 
 }

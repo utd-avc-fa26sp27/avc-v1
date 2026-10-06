@@ -36,12 +36,16 @@ bool consumeThruPreamble() {
 	return false;
 }
 
+Packet::Packet() {
+
+}
+
 /**
  * Reads the next available packet and places its data in pkt
  * @param pkt the packet we want to put data into
  * @return `true` if packet successfully read, `false` if not
  */
-bool readPacket(Packet &pkt) {
+bool Packet::readPacket() {
 
 	if(Serial.available() < sizeof(PacketHeader))
 		return false;
@@ -53,41 +57,81 @@ bool readPacket(Packet &pkt) {
 	// We have a valid preamble at this point: Load in rest of packet header
 	// (using offsets in a struct is probably dangerous, but it should work for now)
 	Serial.readBytes(
-		reinterpret_cast<char*>(&pkt.header) + sizeof(pkt.header.preamble), 
-		sizeof(PacketHeader) - sizeof(pkt.header.preamble)
+		reinterpret_cast<char*>(&this->m_header) + sizeof(this->m_header.preamble), 
+		sizeof(PacketHeader) - sizeof(this->m_header.preamble)
 	);
 
 	/* Validate header */
 
 	// Check if payload size is invalid
-	if(pkt.header.payloadSize > MAX_PAYLOAD_BYTES) {
+	if(this->m_header.payloadSize > MAX_PAYLOAD_BYTES) {
 		onInvalidPacket();
 		return false;
 	}
 
 	// Load in packet body
-	Serial.readBytes(pkt.payload, pkt.header.payloadSize);
+	Serial.readBytes(this->m_payload, this->m_header.payloadSize);
 
 	// TODO: Validate checksum
 
 	
 	// Ack sequence number back
-	Serial.printf("ACK%u\n", pkt.header.sequence);
+	Serial.printf("ACK%u\n", this->m_header.sequence);
 
 	return true;
 
 }
 
-void printPacket(Packet pkt) {
+bool Packet::sendPacket() {
+
+	uint16_t packetSize = sizeof(PacketHeader) + sizeof(uint8_t) * this->m_header.payloadSize;
+
+	if(Serial.availableForWrite() < packetSize) {
+		return false;
+	}
+
+	// Write header
+	Serial.write(reinterpret_cast<char*>(&this->m_header), sizeof(PacketHeader));
+
+	// Write body
+	Serial.write(this->m_payload, this->m_header.payloadSize);
+
+	// Increment sequence number
+	//currSequenceNo += this->m_header.payloadSize;
+
+	return true;
+
+}
+
+void Packet::printPacket() {
 	Serial.println("=========RECEIVE PACKET=========");
-	Serial.printf("Preamble:              0x%02X 0x%02X\n", pkt.header.preamble[0], pkt.header.preamble[1]);
-	Serial.printf("Payload size: %18u\n", (unsigned int)pkt.header.payloadSize);
-	Serial.printf("Sequence:     %18u\n", (unsigned int)pkt.header.sequence);
-	Serial.printf("CRC:          %18u\n", (unsigned int)pkt.header.crc);
+	Serial.printf("Preamble:              0x%02X 0x%02X\n", this->m_header.preamble[0], this->m_header.preamble[1]);
+	Serial.printf("Payload size: %18u\n", (unsigned int)this->m_header.payloadSize);
+	Serial.printf("Sequence:     %18u\n", (unsigned int)this->m_header.sequence);
+	Serial.printf("CRC:          %18u\n", (unsigned int)this->m_header.crc);
 	Serial.printf("------------Payload-------------");
-	for(int i = 0; i < pkt.header.payloadSize; ++i) {
+	for(int i = 0; i < this->m_header.payloadSize; ++i) {
 		if(i % 32 == 0) Serial.println();
-		Serial.printf("%c", (char)pkt.payload[i]);
+		Serial.printf("%c", (char)this->m_payload[i]);
 	}
 	Serial.println("\n===========END PACKET===========\n");
+}
+
+void Packet::setPayload(uint8_t *payload, uint16_t size) {
+	for(size_t i = 0; i < size; ++i) {
+		this->m_payload[i] = payload[i];
+	}
+	this->m_header.payloadSize = constrain(size, 0, MAX_PAYLOAD_BYTES);
+}
+
+void Packet::setPayload(const char* str) {
+	this->setPayload(reinterpret_cast<uint8_t *>(&str), strlen(str));
+}
+
+uint8_t *Packet::getPayload() {
+	return this->m_payload;
+}
+
+uint16_t Packet::getPayloadSize() {
+	return this->m_header.payloadSize;
 }
