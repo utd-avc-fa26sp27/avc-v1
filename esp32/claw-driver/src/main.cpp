@@ -41,7 +41,7 @@ void loop() {
 
     String cmd = pktIn.getPayloadString();
 
-    Serial.printf("cmd: %s\n", cmd);
+    //Serial.printf("cmd: %s\n", cmd);
 
     Packet pktOut;
     if(cmd.equals("open")) {
