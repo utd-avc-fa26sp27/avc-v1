@@ -20,14 +20,12 @@ static Servo claw;
 void setup() {
 
     // For communication between self and jetson
-    Serial.begin(BAUD_RATE);
+    Packet::begin(9600, false);
 
     claw.setPeriodHertz(50);
     claw.attach(PINOUT_SERVO, FULL_OPEN_US, FULL_CLOSE_US);
 
     claw.writeMicroseconds(FULL_CLOSE_US);
-
-    Serial.println("ready");
 
 }
 
