@@ -53,6 +53,4 @@ void loop() {
         pktOut.sendPacket();
     }
 
-    pktOut.printPacket();
-
 }
