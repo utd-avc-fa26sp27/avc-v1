@@ -12,8 +12,8 @@
 #define PINOUT_SERVO 16     // GPIO pin for the servo PWM output
 #define BAUD_RATE 9600      // Please set this to the desired rate in bits/sec (set to 115200bps in prod)
 
-static const int FULL_OPEN_US = 500;
-static const int FULL_CLOSE_US = 2500;
+static const int FULL_OPEN_US = 700;
+static const int FULL_CLOSE_US = 1700;
 
 static Servo claw;
 
@@ -35,6 +35,7 @@ void loop() {
     Packet pktIn;
     PacketReadStatus pktStat = pktIn.readPacket();
     if(pktStat != PacketReadStatus::SUCCESS) {
+
         return;
     }
 

@@ -27,9 +27,9 @@ enum class PacketReadStatus {
 struct PacketHeader {
     // Leave as array to make it endian-agnostic (although packets should be little-endian like the esp32)
     const uint8_t preamble[2] = { PREAMBLE_PART1, PREAMBLE_PART2 };     	// 1010 1010 1010 1011
-    uint16_t payloadSize;
-	uint16_t sequence;  // not implemented
-    uint16_t checksum;
+    uint16_t payloadSize = 0;
+	uint16_t sequence = 0;  // not implemented
+    uint16_t checksum = 0;
 };
 #pragma pack(pop)
 static_assert(sizeof(PacketHeader) == 8, "Packet header must be 8 bytes - ensure there is no struct padding by compiler");
@@ -38,7 +38,6 @@ class Packet {
 private:
     //inline static uint16_t s_currSequenceNo = 0;
     //inline static bool s_isMaster = false;
-
     PacketHeader m_header;
     uint8_t m_payload[MAX_PAYLOAD_BYTES] = {0};
 public:
@@ -47,7 +46,7 @@ public:
     PacketReadStatus readPacket();
     bool sendPacket(uint16_t sequenceNo = 0);
     bool validateChecksum();
-    void printPacket(HardwareSerial serialOut);
+    void printPacket(HardwareSerial &serialOut);
 
     void setPayload(const uint8_t *payload, uint16_t size);
     void setPayload(const char* str);
