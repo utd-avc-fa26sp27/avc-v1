@@ -36,8 +36,42 @@ bool consumeThruPreamble() {
 	return false;
 }
 
-Packet::Packet() {
+uint8_t calculateChecksum(const uint8_t *data, size_t size) {
+	uint8_t checksum = 0;
 
+	for(size_t i = 0; i < size; ++i) {
+		checksum += data[i];
+	}
+
+	return ~checksum;
+}
+
+/**
+ * NOTE: You may not use Serial if you use this packet system
+ */
+bool Packet::begin(unsigned long baud, bool isMaster) {
+	Serial.begin(baud);
+	Packet::s_currSequenceNo = 0;
+	Packet::s_isMaster = isMaster;
+
+	// Are we initiating the handshake or not
+	Packet ping;
+	Packet pong;
+	if(isMaster) {
+		// Send 1st part of handshake
+		ping.setPayload("PING");
+		ping.sendPacket();
+		// Await response packet
+		while(!pong.readPacket());
+		return String(pong.getPayloadString()).equals("PONG");
+	} else {
+		// Await for initial ping
+		while(!ping.readPacket());
+		if(String(ping.getPayloadString()).equals("PING")) {
+			pong.setPayload("PONG");
+			pong.sendPacket();
+		} else return false;
+	}
 }
 
 /**
@@ -71,14 +105,11 @@ bool Packet::readPacket() {
 
 	// Load in packet body
 	Serial.readBytes(this->m_payload, this->m_header.payloadSize);
-
-	// TODO: Validate checksum
-
 	
 	// Ack sequence number back
-	Serial.printf("ACK%u\n", this->m_header.sequence);
+	//Serial.printf("ACK%u\n", this->m_header.sequence);
 
-	return true;
+	return this->validateChecksum();
 
 }
 
@@ -90,17 +121,28 @@ bool Packet::sendPacket() {
 		return false;
 	}
 
+	// Calculate checksum of payload only
+	this->m_header.checksum = calculateChecksum(this->getPayload(), this->getPayloadSize());
+
 	// Write header
 	Serial.write(reinterpret_cast<char*>(&this->m_header), sizeof(PacketHeader));
 
 	// Write body
-	Serial.write(this->m_payload, this->m_header.payloadSize);
+	Serial.write(this->m_payload, this->getPayloadSize());
 
 	// Increment sequence number
-	//currSequenceNo += this->m_header.payloadSize;
+	//currSeqNo += this->getPayloadSize();
 
 	return true;
 
+}
+
+bool Packet::validateChecksum() {
+	uint8_t checksum = this->m_header.checksum;
+	for(size_t i = 0; i < this->getPayloadSize(); ++i) {
+		checksum += this->getPayload()[i];
+	}
+	return checksum == 0xFF;
 }
 
 void Packet::printPacket() {
@@ -108,7 +150,7 @@ void Packet::printPacket() {
 	Serial.printf("Preamble:              0x%02X 0x%02X\n", this->m_header.preamble[0], this->m_header.preamble[1]);
 	Serial.printf("Payload size: %18u\n", (unsigned int)this->m_header.payloadSize);
 	Serial.printf("Sequence:     %18u\n", (unsigned int)this->m_header.sequence);
-	Serial.printf("CRC:          %18u\n", (unsigned int)this->m_header.crc);
+	Serial.printf("Checksum:     %18u\n", (unsigned int)this->m_header.checksum);
 	Serial.printf("------------Payload-------------");
 	for(int i = 0; i < this->m_header.payloadSize; ++i) {
 		if(i % 32 == 0) Serial.println();
@@ -136,6 +178,6 @@ const char *Packet::getPayloadString() {
 	return reinterpret_cast<char *>(this->getPayload());
 }
 
-uint16_t Packet::getPayloadSize() {
+size_t Packet::getPayloadSize() {
 	return this->m_header.payloadSize;
 }
