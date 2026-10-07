@@ -14,6 +14,14 @@ static constexpr size_t MAX_PAYLOAD_BYTES = 256;
 static constexpr uint8_t PREAMBLE_PART1 = 0xAA;
 static constexpr uint8_t PREAMBLE_PART2 = 0xAB;
 
+enum class PacketReadStatus {
+    SUCCESS,
+    ERROR_BUFFER_MIN_NOT_MET,
+    ERROR_NO_PREAMBLE_IN_BUFFER,
+    ERROR_INVALID_PAYLOAD_SIZE,
+    ERROR_CHECKSUM_MISMATCH
+};
+
 // Warning to future devs: don't forget about struct padding if you modify this header
 #pragma pack(push, 1)
 struct PacketHeader {
@@ -36,10 +44,10 @@ private:
 public:
     //static bool begin(unsigned long baud, bool isMaster = false);
 
-    bool readPacket();
-    bool sendPacket();
+    PacketReadStatus readPacket();
+    bool sendPacket(uint16_t sequenceNo = 0);
     bool validateChecksum();
-    void printPacket();
+    void printPacket(HardwareSerial serialOut);
 
     void setPayload(const uint8_t *payload, uint16_t size);
     void setPayload(const char* str);

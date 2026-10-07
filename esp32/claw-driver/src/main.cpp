@@ -33,7 +33,8 @@ void setup() {
 void loop() {
 
     Packet pktIn;
-    if(!pktIn.readPacket()) {
+    PacketReadStatus pktStat = pktIn.readPacket();
+    if(pktStat != PacketReadStatus::SUCCESS) {
         return;
     }
 
