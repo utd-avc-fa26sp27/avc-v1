@@ -23,9 +23,11 @@ bool consumeThruPreamble() {
 	while(Serial.available() >= 2) {
 		// Keep consuming while its not the first part of the preamble
 		currByte = Serial.read();
+		Serial.printf("p%02H ", currByte);
 		if(currByte == PREAMBLE_PART1) {
 			// Match for part 1: consume next byte and check if part 2
 			currByte = Serial.read();
+			Serial.printf("l%02H\n", currByte);
 			if(currByte == PREAMBLE_PART2) {
 				return true;
 			}
@@ -109,6 +111,8 @@ bool Packet::readPacket() {
 	
 	// Ack sequence number back
 	//Serial.printf("ACK%u\n", this->m_header.sequence);
+	
+	//this->printPacket();
 
 	return this->validateChecksum();
 
@@ -151,7 +155,7 @@ void Packet::printPacket() {
 	Serial.printf("Preamble:              0x%02X 0x%02X\n", this->m_header.preamble[0], this->m_header.preamble[1]);
 	Serial.printf("Payload size: %18u\n", (unsigned int)this->m_header.payloadSize);
 	Serial.printf("Sequence:     %18u\n", (unsigned int)this->m_header.sequence);
-	Serial.printf("Checksum:     %18u\n", (unsigned int)this->m_header.checksum);
+	Serial.printf("Checksum:     %04X\n", (unsigned int)this->m_header.checksum);
 	Serial.printf("------------Payload-------------");
 	for(int i = 0; i < this->m_header.payloadSize; ++i) {
 		if(i % 32 == 0) Serial.println();
@@ -164,6 +168,7 @@ void Packet::setPayload(const uint8_t *payload, uint16_t size) {
 	for(size_t i = 0; i < size; ++i) {
 		this->m_payload[i] = payload[i];
 	}
+	this->m_header.checksum = calculateChecksum(payload, size);
 	this->m_header.payloadSize = constrain(size, 0, MAX_PAYLOAD_BYTES);
 }
 

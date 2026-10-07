@@ -39,6 +39,8 @@ void loop() {
 
     String cmd = pktIn.getPayloadString();
 
+    Serial.printf("cmd: %s\n", cmd);
+
     Packet pktOut;
     if(cmd.equals("open")) {
         claw.writeMicroseconds(FULL_OPEN_US);
