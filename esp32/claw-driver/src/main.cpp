@@ -20,7 +20,8 @@ static Servo claw;
 void setup() {
 
     // For communication between self and jetson
-    Packet::begin(9600, false);
+    //Packet::begin(9600, false);
+    Serial.begin(9600);
 
     claw.setPeriodHertz(50);
     claw.attach(PINOUT_SERVO, FULL_OPEN_US, FULL_CLOSE_US);
@@ -31,14 +32,12 @@ void setup() {
 
 void loop() {
 
-    // WIP: untested
     Packet pktIn;
     if(!pktIn.readPacket()) {
         return;
     }
 
     String cmd = pktIn.getPayloadString();
-    Serial.printf("cmd: '%s'\n", cmd.c_str());
 
     Packet pktOut;
     if(cmd.equals("open")) {
@@ -49,6 +48,11 @@ void loop() {
         claw.writeMicroseconds(FULL_CLOSE_US);
         pktOut.setPayload("claw_closed");
         pktOut.sendPacket();
+    } else {
+        pktOut.setPayload("invalid_command");
+        pktOut.sendPacket();
     }
+
+    pktOut.printPacket();
 
 }
