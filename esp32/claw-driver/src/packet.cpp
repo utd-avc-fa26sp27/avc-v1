@@ -69,7 +69,6 @@ bool consumeThruPreamble() {
 			break;
 		}
 	}
-	Serial.println();
 	if(state == PreambleState::STATE_COMPLETE)
 		return true;
 	return false;
@@ -208,18 +207,18 @@ bool Packet::validateChecksum() {
  * Prints the packet to specified serial device
  * @param serialOut the serial device to output to
  */
-void Packet::printPacket(HardwareSerial serialOut) {
-	Serial.println("=============PACKET=============");
-	Serial.printf("Preamble:              0x%02X 0x%02X\n", this->m_header.preamble[0], this->m_header.preamble[1]);
-	Serial.printf("Payload size: %18u\n", (unsigned int)this->m_header.payloadSize);
-	Serial.printf("Sequence:     %18u\n", (unsigned int)this->m_header.sequence);
-	Serial.printf("Checksum:     %04X\n", (unsigned int)this->m_header.checksum);
-	Serial.printf("------------Payload-------------");
+void Packet::printPacket(HardwareSerial &serialOut) {
+	serialOut.println("=============PACKET=============");
+	serialOut.printf("Preamble:                 0x%04X\n", static_cast<uint16_t>(this->m_header.preamble[0]) << 8 | this->m_header.preamble[1]);
+	serialOut.printf("Payload size: %18u\n", (unsigned int)this->m_header.payloadSize);
+	serialOut.printf("Sequence:     %18u\n", (unsigned int)this->m_header.sequence);
+	serialOut.printf("Checksum:                 0x%04X\n", (unsigned int)this->m_header.checksum);
+	serialOut.printf("------------Payload-------------");
 	for(int i = 0; i < this->m_header.payloadSize; ++i) {
-		if(i % 32 == 0) Serial.println();
-		Serial.printf("%c", (char)this->m_payload[i]);
+		if(i % 32 == 0) serialOut.println();
+		serialOut.printf("%c", (char)this->m_payload[i]);
 	}
-	Serial.println("\n===========END PACKET===========\n");
+	serialOut.println("\n===========END PACKET===========\n");
 }
 
 void Packet::setPayload(const uint8_t *payload, uint16_t size) {
