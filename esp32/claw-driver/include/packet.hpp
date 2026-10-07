@@ -28,13 +28,13 @@ static_assert(sizeof(PacketHeader) == 8, "Packet header must be 8 bytes - ensure
 
 class Packet {
 private:
-    inline static uint16_t s_currSequenceNo = 0;
-    inline static bool s_isMaster = false;
+    //inline static uint16_t s_currSequenceNo = 0;
+    //inline static bool s_isMaster = false;
 
     PacketHeader m_header;
     uint8_t m_payload[MAX_PAYLOAD_BYTES] = {0};
 public:
-    static bool begin(unsigned long baud, bool isMaster = false);
+    //static bool begin(unsigned long baud, bool isMaster = false);
 
     bool readPacket();
     bool sendPacket();

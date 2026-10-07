@@ -35,6 +35,7 @@ try:
 
             try:
                 print(data.decode("utf-8"), end="", flush=True)
+                #print(data.hex(), end="", flush=True)
             except UnicodeDecodeError:
                 # Ignore invalid UTF-8 bytes
                 print(data.decode("utf-8", errors="replace"),

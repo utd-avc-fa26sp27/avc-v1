@@ -49,10 +49,10 @@ uint8_t calculateChecksum(const uint8_t *data, size_t size) {
 /**
  * NOTE: You may not use Serial if you use this packet system
  */
-bool Packet::begin(unsigned long baud, bool isMaster) {
+/*bool Packet::begin(unsigned long baud, bool isMaster) {
 	Serial.begin(baud);
-	Packet::s_currSequenceNo = 0;
-	Packet::s_isMaster = isMaster;
+	//Packet::s_currSequenceNo = 0;
+	//Packet::s_isMaster = isMaster;
 
 	// Are we initiating the handshake or not
 	Packet ping;
@@ -72,7 +72,8 @@ bool Packet::begin(unsigned long baud, bool isMaster) {
 			pong.sendPacket();
 		} else return false;
 	}
-}
+	return true;
+}*/
 
 /**
  * Reads the next available packet and places its data in pkt
@@ -81,10 +82,10 @@ bool Packet::begin(unsigned long baud, bool isMaster) {
  */
 bool Packet::readPacket() {
 
+	// Guard: Ensure there exists enough bytes for a packet header
 	if(Serial.available() < sizeof(PacketHeader))
 		return false;
-
-	// Search for preamble & consume it
+	// Guard: Search for preamble & consume it
 	if(!consumeThruPreamble())
 		return false;
 
@@ -97,7 +98,7 @@ bool Packet::readPacket() {
 
 	/* Validate header */
 
-	// Check if payload size is invalid
+	// Guard: Check if payload size is invalid
 	if(this->m_header.payloadSize > MAX_PAYLOAD_BYTES) {
 		onInvalidPacket();
 		return false;
@@ -146,7 +147,7 @@ bool Packet::validateChecksum() {
 }
 
 void Packet::printPacket() {
-	Serial.println("=========RECEIVE PACKET=========");
+	Serial.println("=============PACKET=============");
 	Serial.printf("Preamble:              0x%02X 0x%02X\n", this->m_header.preamble[0], this->m_header.preamble[1]);
 	Serial.printf("Payload size: %18u\n", (unsigned int)this->m_header.payloadSize);
 	Serial.printf("Sequence:     %18u\n", (unsigned int)this->m_header.sequence);
@@ -167,7 +168,7 @@ void Packet::setPayload(const uint8_t *payload, uint16_t size) {
 }
 
 void Packet::setPayload(const char* str) {
-	this->setPayload(reinterpret_cast<const uint8_t *>(str), strlen(str));
+	this->setPayload(reinterpret_cast<const uint8_t *>(str), strlen(str) + 1);
 }
 
 uint8_t *Packet::getPayload() {
