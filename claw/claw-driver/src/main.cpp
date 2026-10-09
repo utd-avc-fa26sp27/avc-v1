@@ -1,6 +1,6 @@
 /**
  * Copyright (c) 2026 Raytheon
- * Author: Hudson Green
+ * Author: Hudson Green https://linkedin.com/in/hkgr/
  * Contributors: N/A
  * Summary: Controls the servo for the claw. Jetson can communicate with this over serial.
  */
@@ -17,6 +17,9 @@ static const int FULL_CLOSE_US = 1700;
 
 static Servo claw;
 
+void processCommand(String command);
+void setClawPosition(float position);
+
 void setup() {
 
     // For communication between self and jetson
@@ -32,29 +35,43 @@ void setup() {
 
 void loop() {
 
+    // Read in a packet
     Packet pktIn;
     PacketReadStatus pktStat = pktIn.readPacket();
-    if(pktStat != PacketReadStatus::SUCCESS) {
-
+    // Ensure that we got a valid packet (or even got one at all)
+    if(pktStat == PacketReadStatus::SUCCESS || pktStat == PacketReadStatus::ERROR_CHECKSUM_MISMATCH) {
+        String cmd = pktIn.getPayloadString();
+        processCommand(cmd);
         return;
     }
 
-    String cmd = pktIn.getPayloadString();
+}
 
-    Serial.printf("cmd: %s\n", cmd);
-
+void processCommand(String command) {
+    // Check for the command contained in the packet and send a response
     Packet pktOut;
-    if(cmd.equals("open")) {
+    if(command.equals("open")) {
+        // Open the claw and send response
         claw.writeMicroseconds(FULL_OPEN_US);
         pktOut.setPayload("claw_opened");
         pktOut.sendPacket();
-    } else if(cmd.equals("close")) {
+    } else if(command.equals("close")) {
+        // Close the claw and send response
         claw.writeMicroseconds(FULL_CLOSE_US);
         pktOut.setPayload("claw_closed");
         pktOut.sendPacket();
+    } else if(command.startsWith("set_position ")) {
+        float val = command.substring(command.indexOf(" ")).toFloat();
+        String res = "claw_position ";
+        res.concat(val);
+        pktOut.setPayload(res.c_str());
     } else {
         pktOut.setPayload("invalid_command");
         pktOut.sendPacket();
     }
+}
 
+void setClawPosition(int position) {
+    int val = FULL_OPEN_US + (position / 100.0f * (FULL_OPEN_US - FULL_CLOSE_US));
+    claw.writeMicroseconds(val);
 }
