@@ -1,6 +1,6 @@
 /**
  * Copyright (c) 2026 Raytheon
- * Author: Hudson Green
+ * Author: Hudson Green https://linkedin.com/in/hkgr/
  * Contributors: N/A
  * Summary: A basic packet for sending data over serial
  */

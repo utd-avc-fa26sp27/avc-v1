@@ -1,6 +1,6 @@
 /**
  * Copyright (c) 2026 Raytheon
- * Author: Hudson Green
+ * Author: Hudson Green https://linkedin.com/in/hkgr/
  * Contributors: N/A
  * Summary: A basic packet for sending data over serial
  */
@@ -15,35 +15,18 @@ void onInvalidPacket() {
 }
 
 /**
- * Will consume until it finds a preamble, and then consume that preamble
+ * State enum for consomeThruPreamble() function 
  */
-/*bool consumeThruPreamble() {
-	if(Serial.available() < 2) return false;
-	uint8_t currByte = 0;
-	// Ensure there are at least 2 bytes, which is the size of our preamble
-	while(Serial.available() > 0) {
-		// Keep consuming while its not the first part of the preamble
-		currByte = Serial.read();
-		Serial.printf("p%02x ", currByte);
-		if(currByte == PREAMBLE_PART1) {
-			// Match for part 1: consume next byte and check if part 2
-			currByte = Serial.read();
-			Serial.printf("l%02x\n", currByte);
-			if(currByte == PREAMBLE_PART2) {
-				return true;
-			}
-			// Wasn't part 2, loop as normal
-		}
-	}
-	Serial.println("Warning: Couldn't locate preamble");
-	return false;
-}*/
-// Redesign as state machine
 enum class PreambleState {
 	STATE_SEARCH_AA,
 	STATE_SEARCH_AB,
 	STATE_COMPLETE
 };
+/**
+ * Will consume until it finds a preamble, and then consume that preamble
+ * @return false if it doesn't find the preamble
+ */
+
 bool consumeThruPreamble() {
 	// Start off searching for 0xAA
 	PreambleState state = PreambleState::STATE_SEARCH_AA;
