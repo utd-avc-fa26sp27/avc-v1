@@ -295,3 +295,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+##########
+# PlatformIO / editor
+##########
+
+.pio/
+/.vscode/
