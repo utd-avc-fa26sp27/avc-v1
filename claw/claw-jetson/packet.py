@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Raytheon
-# Author: Sriram Lakamsani, Hudson Green
-# Contributors: N/A
+# Author: Sriram Lakamsani
+# Contributors: Hudson Green
 # Summary: Packet system for sending/receiving data to/from an ESP32
 
 import struct
@@ -11,8 +11,6 @@ import serial
 # Must match claw/claw-driver/include/packet.hpp
 MAX_PAYLOAD_BYTES = 128
 PREAMBLE = b"\xAA\xAB"
-HEADER_FORMAT = "<2sHHH"    # preamble, payloadSize, sequence, checksum (little-endian, no padding)
-HEADER_SIZE = struct.calcsize(HEADER_FORMAT)    # 8 bytes
 
 # Must match Serial.begin() in claw/claw-driver/src/main.cpp
 DEFAULT_BAUD = 9600
@@ -23,24 +21,96 @@ def calculateChecksum(payload):
     return (~sum(payload)) & 0xFF
 
 
-def buildPacket(message, sequenceNo=0):
+class PacketHeader:
+    """The 8-byte header in front of every packet. Mirrors struct PacketHeader in packet.hpp."""
+
+    FORMAT = "<2sHHH"   # preamble, payloadSize, sequence, checksum (little-endian, no padding)
+    SIZE = struct.calcsize(FORMAT)  # 8 bytes
+
+    def __init__(self, payloadSize=0, sequence=0, checksum=0):
+        self.payloadSize = payloadSize
+        self.sequence = sequence    # not implemented by the ESP32
+        self.checksum = checksum    # 16-bit field, but only the low byte is used
+
+    def toBytes(self):
+        return struct.pack(self.FORMAT, PREAMBLE, self.payloadSize, self.sequence, self.checksum)
+
+    @classmethod
+    def fromBytes(cls, data):
+        """Parses a header from at least SIZE bytes starting with the preamble."""
+        preamble, payloadSize, sequence, checksum = struct.unpack(cls.FORMAT, data[:cls.SIZE])
+        if preamble != PREAMBLE:
+            raise ValueError("Header does not start with the preamble")
+        return cls(payloadSize, sequence, checksum)
+
+
+class Packet:
+    """A header plus payload. Mirrors class Packet in packet.hpp."""
+
+    def __init__(self, payload=b"", sequence=0):
+        if len(payload) > MAX_PAYLOAD_BYTES:
+            raise ValueError(f"Payload is {len(payload)} bytes; max is {MAX_PAYLOAD_BYTES}")
+        self.payload = bytes(payload)
+        self.header = PacketHeader(len(self.payload), sequence, calculateChecksum(self.payload))
+
+    @classmethod
+    def fromString(cls, message, sequence=0):
+        # The firmware treats the payload as a C string, so include the null terminator
+        return cls(message.encode("utf-8") + b"\x00", sequence)
+
+    def toBytes(self):
+        return self.header.toBytes() + self.payload
+
+    def validateChecksum(self):
+        # stored checksum + sum(payload) == 0xFF when nothing was corrupted
+        return (self.header.checksum + sum(self.payload)) & 0xFF == 0xFF
+
+    def getPayloadString(self):
+        # Like the C++ char* cast: stop at the first null terminator
+        return self.payload.split(b"\x00", 1)[0].decode("utf-8", errors="replace")
+
+
+class PacketParser:
     """
-    Builds a packet in the format the ESP32 expects.
+    Pulls packets out of a stream of incoming bytes.
 
-    Args:
-        message (str): The message to send.
-        sequenceNo (int): The sequence number of the message (not yet used by the ESP32).
-
-    Returns:
-        bytes: The header followed by the null-terminated payload.
+    The firmware also prints plain text (debug output, "NAK") on the same line,
+    so anything before a preamble is skipped, as are packets with a bad size or checksum.
     """
-    # The firmware treats the payload as a C string, so include the null terminator
-    payload = message.encode("utf-8") + b"\x00"
-    if len(payload) > MAX_PAYLOAD_BYTES:
-        raise ValueError(f"Payload is {len(payload)} bytes; max is {MAX_PAYLOAD_BYTES}")
 
-    header = struct.pack(HEADER_FORMAT, PREAMBLE, len(payload), sequenceNo, calculateChecksum(payload))
-    return header + payload
+    def __init__(self):
+        self.buffer = b""
+
+    def feed(self, data):
+        self.buffer += data
+
+    def nextPacket(self):
+        """Returns the next valid Packet in the buffer, or None if a full one hasn't arrived yet."""
+        while True:
+            start = self.buffer.find(PREAMBLE)
+            if start < 0:
+                self.buffer = self.buffer[-1:]  # keep a trailing 0xAA in case 0xAB comes next
+                return None
+            self.buffer = self.buffer[start:]
+            if len(self.buffer) < PacketHeader.SIZE:
+                return None
+
+            header = PacketHeader.fromBytes(self.buffer)
+            if header.payloadSize > MAX_PAYLOAD_BYTES:
+                self.buffer = self.buffer[len(PREAMBLE):]   # bogus header; search past this preamble
+                continue
+            end = PacketHeader.SIZE + header.payloadSize
+            if len(self.buffer) < end:
+                return None
+
+            packet = Packet(self.buffer[PacketHeader.SIZE:end], header.sequence)
+            packet.header = header
+            if not packet.validateChecksum():
+                self.buffer = self.buffer[len(PREAMBLE):]
+                continue
+
+            self.buffer = self.buffer[end:]
+            return packet
 
 
 class ClawSerial:
@@ -48,6 +118,7 @@ class ClawSerial:
 
     def __init__(self, port="/dev/ttyUSB0", baud=DEFAULT_BAUD, timeout=1.0, bootDelay=2.0):
         self.ser = serial.Serial(port, baud, timeout=timeout)
+        self.parser = PacketParser()
         # Opening the port resets most ESP32 dev boards; wait for it to boot
         time.sleep(bootDelay)
         self.ser.reset_input_buffer()
@@ -61,48 +132,29 @@ class ClawSerial:
     def __exit__(self, *exc):
         self.close()
 
-    def sendMessage(self, message, sequenceNo=0):
-        """Sends a message to the ESP32 as a packet."""
-        self.ser.write(buildPacket(message, sequenceNo))
+    def sendPacket(self, packet):
+        self.ser.write(packet.toBytes())
         self.ser.flush()
 
-    def readMessage(self, timeout=1.0):
-        """
-        Reads the next valid packet from the ESP32.
-
-        The firmware also prints plain text (debug output, "NAK") on the same line,
-        so anything before the preamble is skipped.
-
-        Returns:
-            str | None: The payload string, or None if no valid packet arrived in time.
-        """
+    def readPacket(self, timeout=1.0):
+        """Returns the next valid Packet from the ESP32, or None if none arrived in time."""
         deadline = time.monotonic() + timeout
-        buffer = b""
-        while time.monotonic() < deadline:
-            buffer += self.ser.read(self.ser.in_waiting or 1)
+        while True:
+            packet = self.parser.nextPacket()
+            if packet is not None:
+                return packet
+            if time.monotonic() >= deadline:
+                return None
+            self.parser.feed(self.ser.read(self.ser.in_waiting or 1))
 
-            start = buffer.find(PREAMBLE)
-            if start < 0:
-                buffer = buffer[-1:]    # keep a trailing 0xAA in case 0xAB comes next
-                continue
-            buffer = buffer[start:]
-            if len(buffer) < HEADER_SIZE:
-                continue
+    def sendMessage(self, message, sequenceNo=0):
+        """Sends a message to the ESP32 as a packet."""
+        self.sendPacket(Packet.fromString(message, sequenceNo))
 
-            _, size, _, checksum = struct.unpack(HEADER_FORMAT, buffer[:HEADER_SIZE])
-            if size > MAX_PAYLOAD_BYTES:
-                buffer = buffer[2:]     # bogus header; search past this preamble
-                continue
-            if len(buffer) < HEADER_SIZE + size:
-                continue
-
-            payload = buffer[HEADER_SIZE:HEADER_SIZE + size]
-            if (checksum + sum(payload)) & 0xFF != 0xFF:
-                buffer = buffer[2:]
-                continue
-
-            return payload.split(b"\x00", 1)[0].decode("utf-8", errors="replace")
-        return None
+    def readMessage(self, timeout=1.0):
+        """Returns the next payload string from the ESP32, or None if none arrived in time."""
+        packet = self.readPacket(timeout)
+        return packet.getPayloadString() if packet is not None else None
 
     def command(self, message, sequenceNo=0, timeout=1.0):
         """Sends a message and returns the ESP32's reply (or None on timeout)."""
@@ -111,7 +163,11 @@ class ClawSerial:
 
 
 if __name__ == "__main__":
-    with ClawSerial() as claw:
+    import sys
+
+    # Usage: python packet.py [port]   (e.g. /dev/cu.usbserial-0001 on macOS)
+    port = sys.argv[1] if len(sys.argv) > 1 else "/dev/ttyUSB0"
+    with ClawSerial(port) as claw:
         print(claw.command("open"))
         time.sleep(1)
         print(claw.command("close"))
