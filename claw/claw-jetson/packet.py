@@ -8,7 +8,7 @@ import time
 
 import serial
 
-# Must match claw/claw-driver/include/packet.hpp (128 as of hudson-claw-embedded fa76f85)
+# Must match claw/claw-driver/include/packet.hpp
 MAX_PAYLOAD_BYTES = 128
 PREAMBLE = b"\xAA\xAB"
 HEADER_FORMAT = "<2sHHH"    # preamble, payloadSize, sequence, checksum (little-endian, no padding)
