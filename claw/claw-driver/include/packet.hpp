@@ -10,7 +10,7 @@
 
 #include <Arduino.h>
 
-static constexpr size_t MAX_PAYLOAD_BYTES = 128;
+static constexpr size_t MAX_PAYLOAD_BYTES = 128 - sizeof(PacketHeader);
 static constexpr uint8_t PREAMBLE_PART1 = 0xAA;
 static constexpr uint8_t PREAMBLE_PART2 = 0xAB;
 
