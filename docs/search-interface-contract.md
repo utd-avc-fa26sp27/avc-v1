@@ -90,6 +90,9 @@ The Rules document requires Appendix B logging of destination discovery. Search 
 Called at about 10 Hz by the hub. Must finish in under 20 ms.
 
 ## Example
+One worked call: what the hub sends in and what Search sends back.
+Use it to check readings of the API and as a ready-made test case for mocks.
+
 Input: `{"now": 12.4, "pose": {"x": 3.2, "y": 1.1, "z": 1.3, "yaw": 0, "valid": true, "timestamp": 12.35}, "detections": [{"color": "yellow", "x": 6.4, "y": 2.0, "z": 0.08, "confidence": 0.93, "timestamp": 12.3}]}`
 
 Output: `{"status": "SEARCHING", "waypoint": [12.7, 1.1, 1.3], "target_pos": null, "progress": 0.18, "events": [{"name": "CUBE_SEEN", "color": "yellow", "x": 6.4, "y": 2.0}]}`
@@ -99,7 +102,16 @@ Sim covers the full field with no gaps. A stale pose returns `HOLD` within one c
 
 ## Open questions
 - Q1: Rover location. The abstract says "objective area", the solution text says "starting area". I assume the start zone, so origin = start-zone corner. (Jonathan, Marta?)
+If the origin is the wrong corner then every coordinate is mirrored or shifted.
+
 - Q2: Who converts detections from camera frame to field frame? (Naomi?)
+Search assumes detections already arrive in the field frame. If nobody owns the conversion then the pipeline breaks.
+
 - Q3: Who owns obstacle-avoiding routing to a located cube? (Team?)
+Search stops at `TARGET_LOCATED` so someone else must plan the path.
+
 - Q4: What `altitude` and `spacing` do we use? Camera footprint minus about 20% overlap. (Aiden, Naomi?)
-- Q5: How do "southwest quarter" style phrases map to field axes? (Marta?)
+Wider spacing means a faster search with possible gaps. Narrower spacing means full coverage but a longer flight. The time limit is 7 minutes.
+
+- Q5: How do "go to the southwest quarter" style phrases map to field axes? (Marta?)
+Voice commands use words on a compass but Search uses x and y.
