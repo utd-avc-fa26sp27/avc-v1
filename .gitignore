@@ -302,3 +302,10 @@ __marimo__/
 
 .pio/
 /.vscode/
+
+##########
+# Misc.
+##########
+
+*.Zone.Identifier
+*.Identifier
