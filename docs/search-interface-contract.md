@@ -7,6 +7,8 @@ Pure computation, meaning the search doesn't read sensors, send flight commands 
 ## Frame
 This is the coordinate frame, the agreed upon "ruler" for position data. It fixes where (x: 0, y: 0, z: 0) is, which way the axes point and what unit a number is in.
 
+It's one shared grid painted on the competition floor. Every module describes positions on that grid. Like on a chessboard "e4" means the same square to both players. The field frame here is the "chessboard" for our drone.
+
 Units: meters, radians.
 
 Field frame: origin at the start-zone corner, x and y along the walls, z up, yaw 0 = +x (turning counter-clockwise, seen from above, is positive).
@@ -14,14 +16,14 @@ Field frame: origin at the start-zone corner, x and y along the walls, z up, yaw
 Field defaults to 13.716 m square (15 yards), configurable. The flight wrapper converts to NED (the MAVLink convention), not Search.
 
 ```
-y ↑
-  +------------------------+
-  |                        |
-  |       the field        |
-  |                        |
-  |[S]                     |
-  +------------------------+-> x
-  ^ origin = start-zone corner
+y ↑ (meters)
+13.7 +------------------------+
+     |                        |
+     |        🟨 (6.4, 2.0)   |
+     |                        |
+   0 |[S]                     |
+     +------------------------+> x (meters)
+     0                      13.7
 ```
 
 ## API
