@@ -184,6 +184,14 @@ class SnakePlanner:
     # ------------------------------------------------------------------
     # Detections (Rules 3 and 4)
     # ------------------------------------------------------------------
+    # Decides which camera sightings to trust.
+    # Each cycle, the most confident sighting of each color is checked
+    # against that color's recent sightings. 
+    # A cube is confirmed only after 3 updates in a row see it 
+    # in the same spot (within 0.3 m). 
+    # A miss or a jump starts the count over. 
+    # Confirmed cubes are remembered for the rest of the mission, so a 
+    # target set later can be located instantly.
 
     def process_detections(self, detections):
         """Update each color's streak and confirm cubes seen 3 updates in a row.
@@ -255,6 +263,12 @@ class SnakePlanner:
     # ------------------------------------------------------------------
     # Route building (Rules 1 and 2)
     # ------------------------------------------------------------------
+    # Turns the field into the list of waypoints the drone flies.
+    # The field (minus the wall margin) is split into legs `spacing` apart.
+    # Legs alternate direction to form the snake. Where a leg would pass
+    # through an avoid zone, the drone side-steps around it and rejoins the
+    # leg. The hop between legs gets the same treatment.
+    # Built once at startup and rebuilt whenever set_avoid() changes the zones.
 
     def build_route(self):
         """Lay out every waypoint of the snake, leg by leg."""
@@ -418,7 +432,7 @@ class SnakePlanner:
         full_steps = int(math.floor(usable_length / self.spacing + 1e-9))
 
         leg_y_values = []
-        
+
         for step in range(full_steps + 1):
             leg_y_values.append(self.min_y + step * self.spacing)
 
