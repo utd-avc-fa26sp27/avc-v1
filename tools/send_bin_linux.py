@@ -22,7 +22,7 @@ ser = serial.Serial(
     write_timeout=2
 )
 
-time.sleep(2)
+#time.sleep(2)
 ser.reset_input_buffer()
 
 # Send binary file
