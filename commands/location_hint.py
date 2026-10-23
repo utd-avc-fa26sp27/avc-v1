@@ -1,4 +1,4 @@
-from field_geometry import region_rect
+from field_geometry import fmt_rect, region_rect
 
 
 def run(args, ctx):
@@ -10,6 +10,6 @@ def run(args, ctx):
         intent.supersede()
     if color == intent.target_color:
         intent.search_first = region
-        print(f"[mission] search {region} {region_rect(region, ctx.field)} first for {color}")
+        print(f"[mission] search {region} {fmt_rect(region_rect(region, ctx.field))} first for {color}")
     else:
         print(f"[mission] noted: {color} die is in {region}; current target is {intent.target_color}")

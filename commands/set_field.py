@@ -1,11 +1,12 @@
-from field_geometry import start_zone_rect
+from field_geometry import field_dims, fmt_rect, start_zone_rect
 
 
 def run(args, ctx):
     f = ctx.field
-    if "width_ft" in args:
-        f.width_ft, f.length_ft = args["width_ft"], args["length_ft"]
+    if "width_m" in args:
+        f.width_m, f.length_m = args["width_m"], args["length_m"]
     if "start_corner" in args:
         f.start_corner = args["start_corner"]
-    print(f"[field] {f.width_ft:g}x{f.length_ft:g} ft, start zone {f.start_corner} "
-          f"{start_zone_rect(f)}")
+    fw, fl = field_dims(f)
+    print(f"[field] {f.width_m:.2f} m W-E x {f.length_m:.2f} m S-N, start zone {f.start_corner} "
+          f"{fmt_rect(start_zone_rect(f))}; Search field {fw:.2f} x {fl:.2f} m along x, y")
