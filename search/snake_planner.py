@@ -1,7 +1,7 @@
 """Snake (boustrophedon) search planner.
 
 Implements docs/search-interface-contract.md. Pure computation: this file
-never reads sensors, sends flight commands, sleeps or reads the clock.
+never reads sensors, sends flight commands, sleeps, or reads the clock.
 The hub passes in everything, including the current time.
 
 Picture (y up, start zone [S] at the bottom-left origin):
@@ -41,14 +41,7 @@ def horizontal_distance(x1, y1, x2, y2):
     """Straight-line distance on the floor, ignoring height."""
     return math.hypot(x2 - x1, y2 - y1)
 
-# SnakePlanner plans a snake pattern sweep of the field to find a target cube.
-# Each update() call, the hub passes in the drone's pose and camera detections.
-# Pose is where the drone is and which way it's facing right now. 
-# Detections are the list of cubes the camera spotted this cycle, already converted
-# to field coordinates.
-# The planner returns where to fly next or reports the target found,
-# the field fully swept or a hold when the pose can't be trusted.
-# Moves around avoid zones and confirms a cube only after repeated sightings.
+
 class SnakePlanner:
     def __init__(self, field_width, field_length, altitude, spacing, margin):
         """Set up the planner. Called once before takeoff.
@@ -98,45 +91,29 @@ class SnakePlanner:
     # The three calls the hub makes
     # ------------------------------------------------------------------
 
-    # Tells Search which cube color to find. Set None clears the target.
-    # Safe to call any time and takes effect on the next update() call. If
-    # that color was already confirmed earlier then the next update() returns
-    # TARGET_LOCATED right away instead of re-sweeping.
     def set_target(self, color):
+        """Which cube color to find. None clears it. Takes effect next update."""
         if color == self.target_color:
             return
-
         self.target_color = color
         self.located_reported_for = None
         self.pending_events.append(("TARGET_CHANGED", color, None))
 
-    # Tells Search which areas to stay out of, using (x0, y0, x1, y1) in meters.
-    # Replaces the previous list. Set [] to clear. The route is rebuilt to detour
-    # around the zones and the current leg restarts from its beginning.
-    def set_avoid(self, rectangles):        
+    def set_avoid(self, rectangles):
+        """Areas to stay out of, as (x0, y0, x1, y1). Replaces the previous list."""
         cleaned_zones = []
-
         for x0, y0, x1, y1 in rectangles:
             # Accept corners in any order.
             cleaned_zones.append((min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)))
-
         self.avoid_zones = cleaned_zones
 
-        # Rebuild the route then restart from the beginning of the leg we were on.
+        # Rebuild the route, then restart from the beginning of the leg we were on.
         current_leg = self.current_leg_number()
-
         self.build_route()
         self.next_waypoint_index = self.first_index_of_leg_or_later(current_leg)
 
-    # This is the main call done once per hub cycle of ~10 Hz. Returns a SearchResult.
-    # Takes the drone's pose, this cycle's camera detections and the hub's current time.
-    # Returns one of:
-    #   SEARCHING           - fly to result.waypoint.
-    #   TARGET_LOCATED      - target confirmed at result.target_pos.
-    #   COVERAGE_COMPLETE   - whole field swept and target not found.
-    #   HOLD                - pose invalid or stale so just hover.
-    # Also returns any new log events in result.events.
     def update(self, pose, detections, now):
+        """Called every cycle (~10 Hz). Returns a SearchResult."""
         # 1. First call ever: start the search clock.
         if self.search_start_time is None:
             self.search_start_time = now
@@ -153,13 +130,11 @@ class SnakePlanner:
         # 4. Target already confirmed? Then we're done searching (Rules 3 and 4).
         if self.target_color is not None and self.target_color in self.confirmed_cubes:
             target_position = self.confirmed_cubes[self.target_color]
-
             if self.located_reported_for != self.target_color:
                 self.located_reported_for = self.target_color
                 self.pending_events.append(
                     ("TARGET_LOCATED", self.target_color, target_position)
                 )
-
             return self.make_result(
                 SearchStatus.TARGET_LOCATED, None, target_position, now
             )
@@ -168,7 +143,6 @@ class SnakePlanner:
         if self.next_waypoint_index < len(self.waypoints):
             leg_number, waypoint = self.waypoints[self.next_waypoint_index]
             distance = horizontal_distance(pose.x, pose.y, waypoint[0], waypoint[1])
-
             if distance <= WAYPOINT_REACHED_RADIUS:
                 self.next_waypoint_index = self.next_waypoint_index + 1
 
@@ -178,26 +152,17 @@ class SnakePlanner:
 
         # 7. Otherwise keep flying the snake.
         leg_number, waypoint = self.waypoints[self.next_waypoint_index]
-
         return self.make_result(SearchStatus.SEARCHING, waypoint, None, now)
 
     # ------------------------------------------------------------------
     # Detections (Rules 3 and 4)
     # ------------------------------------------------------------------
-    # Decides which camera sightings to trust.
-    # Each cycle, the most confident sighting of each color is checked
-    # against that color's recent sightings. 
-    # A cube is confirmed only after 3 updates in a row see it 
-    # in the same spot (within 0.3 m). 
-    # A miss or a jump starts the count over. 
-    # Confirmed cubes are remembered for the rest of the mission, so a 
-    # target set later can be located instantly.
 
     def process_detections(self, detections):
         """Update each color's streak and confirm cubes seen 3 updates in a row.
 
         A streak is the run of consecutive updates that each saw the same
-        color at roughly the same spot. Any update that misses the color
+        color at roughly the same spot. Any update that misses the color,
         or sees it somewhere else, restarts that color's streak.
         """
         # Colors are checked in a fixed order so results are deterministic (Rule 5).
@@ -225,7 +190,6 @@ class SnakePlanner:
     def best_detection_of_color(self, detections, color):
         """The most confident detection of this color, or None if none qualify."""
         best = None
-
         for detection in detections:
             if detection.color != color:
                 continue
@@ -233,42 +197,30 @@ class SnakePlanner:
                 continue
             if best is None or detection.confidence > best.confidence:
                 best = detection
-        
         return best
 
     def agrees_with_streak(self, position, streak):
         """True if position is within CONFIRM_RADIUS of every sighting in the streak."""
         for earlier in streak:
             distance = horizontal_distance(position[0], position[1], earlier[0], earlier[1])
-            
             if distance > CONFIRM_RADIUS:
                 return False
-        
         return True
 
     def average_position(self, positions):
         total_x = 0.0
         total_y = 0.0
         total_z = 0.0
-
         for x, y, z in positions:
             total_x = total_x + x
             total_y = total_y + y
             total_z = total_z + z
-        
         count = len(positions)
-        
         return (total_x / count, total_y / count, total_z / count)
 
     # ------------------------------------------------------------------
     # Route building (Rules 1 and 2)
     # ------------------------------------------------------------------
-    # Turns the field into the list of waypoints the drone flies.
-    # The field (minus the wall margin) is split into legs `spacing` apart.
-    # Legs alternate direction to form the snake. Where a leg would pass
-    # through an avoid zone, the drone side-steps around it and rejoins the
-    # leg. The hop between legs gets the same treatment.
-    # Built once at startup and rebuilt whenever set_avoid() changes the zones.
 
     def build_route(self):
         """Lay out every waypoint of the snake, leg by leg."""
@@ -288,6 +240,8 @@ class SnakePlanner:
                 end_x = self.min_x
 
             leg_points = self.route_one_leg(leg_y, start_x, end_x)
+            if not leg_points:
+                continue  # whole leg is inside a zone
 
             # The step-over: getting from the end of the last leg to the start
             # of this one. Add a side-step if the straight hop crosses a zone.
@@ -295,13 +249,13 @@ class SnakePlanner:
                 side_step_points = self.side_step_around_zones(
                     previous_leg_last_point, leg_points[0]
                 )
-
                 for x, y in side_step_points:
+                    if (x, y) == leg_points[0]:
+                        continue  # side-step already ends at the leg's start
                     self.waypoints.append((leg_number, (x, y, self.altitude)))
 
             for x, y in leg_points:
                 self.waypoints.append((leg_number, (x, y, self.altitude)))
-
             previous_leg_last_point = leg_points[-1]
 
     def side_step_around_zones(self, from_point, to_point):
@@ -322,14 +276,11 @@ class SnakePlanner:
         # The x range covered by every zone (plus clearance) the hop crosses.
         blocked_low_x = None
         blocked_high_x = None
-
         for zone in self.avoid_zones:
             padded_zone = self.padded(zone)
-
             if self.segment_crosses_rectangle(from_point, to_point, padded_zone):
                 if blocked_low_x is None or padded_zone[0] < blocked_low_x:
                     blocked_low_x = padded_zone[0]
-
                 if blocked_high_x is None or padded_zone[2] > blocked_high_x:
                     blocked_high_x = padded_zone[2]
 
@@ -337,17 +288,14 @@ class SnakePlanner:
         # Try the one closer to where the hop already is first.
         hop_x = from_point[0]
         candidates = [blocked_low_x, blocked_high_x]
-
         if abs(blocked_high_x - hop_x) < abs(blocked_low_x - hop_x):
             candidates = [blocked_high_x, blocked_low_x]
 
         for side_x in candidates:
             if side_x < self.min_x or side_x > self.max_x:
                 continue  # would leave the flyable area
-
             corner_a = (side_x, from_point[1])
             corner_b = (side_x, to_point[1])
-
             # All three new hops must be clear.
             if self.segment_crosses_any_zone(from_point, corner_a):
                 continue
@@ -355,7 +303,6 @@ class SnakePlanner:
                 continue
             if self.segment_crosses_any_zone(corner_b, to_point):
                 continue
-
             return [corner_a, corner_b]
 
         # TODO: neither side works (zones packed tightly). Keep the straight
@@ -365,7 +312,6 @@ class SnakePlanner:
     def padded(self, zone):
         """The zone grown by AVOID_CLEARANCE on every side."""
         x_low, y_low, x_high, y_high = zone
-
         return (
             x_low - AVOID_CLEARANCE,
             y_low - AVOID_CLEARANCE,
@@ -377,7 +323,6 @@ class SnakePlanner:
         for zone in self.avoid_zones:
             if self.segment_crosses_rectangle(point_a, point_b, self.padded(zone)):
                 return True
-
         return False
 
     def segment_crosses_rectangle(self, point_a, point_b, rectangle):
@@ -405,16 +350,13 @@ class SnakePlanner:
             (-delta_y, ay - y_low),
             (delta_y, y_high - ay),
         ]
-
         for direction, distance in edges:
             if direction == 0:
                 # Line is parallel to this edge. Outside it (or on it) = no hit.
                 if distance <= 0:
                     return False
                 continue
-
             t = distance / direction
-
             if direction < 0:
                 t_enter = max(t_enter, t)
             else:
@@ -432,13 +374,11 @@ class SnakePlanner:
         full_steps = int(math.floor(usable_length / self.spacing + 1e-9))
 
         leg_y_values = []
-
         for step in range(full_steps + 1):
             leg_y_values.append(self.min_y + step * self.spacing)
 
         if self.max_y - leg_y_values[-1] > 1e-6:
             leg_y_values.append(self.max_y)
-
         return leg_y_values
 
     def route_one_leg(self, leg_y, start_x, end_x):
@@ -455,17 +395,14 @@ class SnakePlanner:
         """
         # Step-overs between legs are handled separately in side_step_around_zones.
         flying_right = end_x > start_x
-        blocked_spans = self.blocked_spans_on_leg(leg_y)
+        leg_length = abs(end_x - start_x)
 
-        # Visit blocked spans in the order the drone meets them.
-        if not flying_right:
-            blocked_spans.reverse()
-
-        points = [(start_x, leg_y)]
-
-        for span in blocked_spans:
+        # Turn each blocked span into (entry_x, exit_x, zone_low_y, zone_high_y),
+        # where entry is the side the drone reaches first. Keep only spans
+        # that actually overlap this leg.
+        spans_in_travel_order = []
+        for span in self.blocked_spans_on_leg(leg_y):
             span_low_x, span_high_x, zone_low_y, zone_high_y = span
-
             if flying_right:
                 entry_x = span_low_x
                 exit_x = span_high_x
@@ -473,17 +410,50 @@ class SnakePlanner:
                 entry_x = span_high_x
                 exit_x = span_low_x
 
-            # Keep entry and exit inside the flyable area.
-            entry_x = min(max(entry_x, self.min_x), self.max_x)
-            exit_x = min(max(exit_x, self.min_x), self.max_x)
+            entry_distance = self.distance_along_leg(entry_x, start_x, flying_right)
+            exit_distance = self.distance_along_leg(exit_x, start_x, flying_right)
+            if exit_distance <= 0 or entry_distance >= leg_length:
+                continue  # entirely beyond one end of the leg
+            spans_in_travel_order.append((entry_x, exit_x, zone_low_y, zone_high_y))
 
+        # Visit blocked spans in the order the drone meets them.
+        if not flying_right:
+            spans_in_travel_order.reverse()
+
+        # There's a possibility that a zone touching a wall can cover 
+        # the leg's start or end. Move the start to just past that zone, 
+        # and the end to just before it, so no waypoint lands inside a zone.
+        leg_start_x = start_x
+        leg_end_x = end_x
+
+        if spans_in_travel_order:
+            first_entry_x, first_exit_x, _, _ = spans_in_travel_order[0]
+            first_covers_start = self.distance_along_leg(first_entry_x, start_x, flying_right) <= 0
+            if first_covers_start:
+                first_covers_end = (
+                    self.distance_along_leg(first_exit_x, start_x, flying_right) >= leg_length
+                )
+                if first_covers_end:
+                    return []  # the whole leg is blocked: skip it
+                leg_start_x = first_exit_x
+                spans_in_travel_order.pop(0)
+
+        if spans_in_travel_order:
+            last_entry_x, last_exit_x, _, _ = spans_in_travel_order[-1]
+            last_covers_end = (
+                self.distance_along_leg(last_exit_x, start_x, flying_right) >= leg_length
+            )
+            if last_covers_end:
+                leg_end_x = last_entry_x
+                spans_in_travel_order.pop()
+
+        points = [(leg_start_x, leg_y)]
+        for entry_x, exit_x, zone_low_y, zone_high_y in spans_in_travel_order:
             detour_y = self.choose_detour_y(zone_low_y, zone_high_y)
-
             if detour_y is None:
                 # No room to go around: end this leg before the zone.
                 # TODO: decide with the team (resume from the far side instead?).
                 points.append((entry_x, leg_y))
-
                 return self.drop_repeated_points(points)
 
             points.append((entry_x, leg_y))
@@ -491,9 +461,17 @@ class SnakePlanner:
             points.append((exit_x, detour_y))
             points.append((exit_x, leg_y))
 
-        points.append((end_x, leg_y))
-
+        points.append((leg_end_x, leg_y))
         return self.drop_repeated_points(points)
+
+    def distance_along_leg(self, x, start_x, flying_right):
+        """How far x is from the leg's start, measured in the travel direction.
+
+        Negative means behind the start; more than the leg length means past the end.
+        """
+        if flying_right:
+            return x - start_x
+        return start_x - x
 
     def blocked_spans_on_leg(self, leg_y):
         """Stretches of this leg that pass through (or too close to) an avoid zone.
@@ -502,7 +480,6 @@ class SnakePlanner:
         Spans that overlap are merged into one.
         """
         spans = []
-
         for x_low, y_low, x_high, y_high in self.avoid_zones:
             if y_low - AVOID_CLEARANCE <= leg_y <= y_high + AVOID_CLEARANCE:
                 spans.append([
@@ -515,7 +492,6 @@ class SnakePlanner:
         spans.sort()
 
         merged = []
-
         for span in spans:
             if merged and span[0] <= merged[-1][1]:
                 last = merged[-1]
@@ -524,7 +500,6 @@ class SnakePlanner:
                 last[3] = max(last[3], span[3])
             else:
                 merged.append(span)
-
         return merged
 
     def choose_detour_y(self, zone_low_y, zone_high_y):
@@ -534,30 +509,22 @@ class SnakePlanner:
         TODO: the detour itself could cross a different zone.
         """
         above = zone_high_y + AVOID_CLEARANCE
-
         if above <= self.max_y:
             return above
-
         below = zone_low_y - AVOID_CLEARANCE
-
         if below >= self.min_y:
             return below
-
         return None
 
     def drop_repeated_points(self, points):
         """Remove back-to-back duplicates (e.g. a zone touching the leg's end)."""
         cleaned = []
-
         for point in points:
             if cleaned:
                 previous = cleaned[-1]
-
                 if horizontal_distance(point[0], point[1], previous[0], previous[1]) < 1e-6:
                     continue
-
             cleaned.append(point)
-
         return cleaned
 
     # ------------------------------------------------------------------
@@ -568,19 +535,15 @@ class SnakePlanner:
         """The leg we're flying now (the last leg if the route is finished)."""
         if not self.waypoints:
             return 0
-
         index = min(self.next_waypoint_index, len(self.waypoints) - 1)
         leg_number, waypoint = self.waypoints[index]
-
         return leg_number
 
     def first_index_of_leg_or_later(self, leg_number):
         for index in range(len(self.waypoints)):
             waypoint_leg, waypoint = self.waypoints[index]
-
             if waypoint_leg >= leg_number:
                 return index
-
         return len(self.waypoints)
 
     def make_result(self, status, waypoint, target_position, now):
@@ -588,13 +551,11 @@ class SnakePlanner:
         elapsed = now - self.search_start_time
 
         events = []
-
         for name, color, position in self.pending_events:
             if position is None:
                 events.append(SearchEvent(name, elapsed, color))
             else:
                 events.append(SearchEvent(name, elapsed, color, position[0], position[1]))
-        
         self.pending_events = []
 
         if self.waypoints:
