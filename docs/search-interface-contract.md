@@ -74,7 +74,7 @@ This is the behavior Search promises. The API says what goes in and out and the 
         x=0         x=max
 ```
 
-2. **Stay in bounds:** never output a waypoint outside the field minus `margin` or inside an avoid rectangle. If a leg would cross an avoid rectangle, skip that segment and resume on the far side.
+2. **Stay in bounds:** never output a waypoint outside the field minus `margin` or inside an avoid rectangle. If a leg would cross an avoid rectangle, skip that segment and resume on the far side if reachable, otherwise stop and log COVERAGE_LIMITED.
 This keeps the drone off the walls and out of leader-banned zones.
 
 3. **Confirm before claiming:** report the target only after 3 consecutive `update` calls that each contain a matching detection of the right color, each with confidence at least 0.6 and within 0.3 m of each other.
@@ -86,7 +86,7 @@ Search keeps a list of every cube it has spotted. If the leader changes the targ
 5. **Deterministic:** the same sequence of calls gives the same outputs, with no randomness.
 We can re-play a test or a flight log and get the same behavior.
 
-6. **`events` for the Appendix B log:** `SEARCH_STARTED`, `CUBE_SEEN`, `TARGET_CHANGED`, `TARGET_LOCATED` (each with color, x, y, elapsed time).
+6. **`events` for the Appendix B log:** `SEARCH_STARTED`, `CUBE_SEEN`, `TARGET_CHANGED`, `TARGET_LOCATED` (each with color, x, y, elapsed time), `COVERAGE_LIMITED`.
 The Rules document requires Appendix B logging of destination discovery. Search logs it because Search owns the list of cubes seen.
 
 Called at about 10 Hz by the hub. Must finish in under 20 ms.
