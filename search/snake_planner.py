@@ -35,11 +35,27 @@ MIN_CONFIDENCE = 0.6            # ignore detections below this (Rule 3)
 CONFIRMATIONS_NEEDED = 3        # consecutive updates to confirm a cube (Rule 3)
 CONFIRM_RADIUS = 0.3            # meters; sightings must agree this closely (Rule 3)
 AVOID_CLEARANCE = 0.3           # meters of extra room kept around avoid zones (Rule 2)
+MAX_DETECTION_AGE = 0.5         # seconds; older camera sightings are ignored
+CLOCK_TOLERANCE = 0.1           # seconds; timestamps further in the future are rejected
 
 
 def horizontal_distance(x1, y1, x2, y2):
     """Straight-line distance on the floor, ignoring height."""
     return math.hypot(x2 - x1, y2 - y1)
+
+
+def is_finite_number(value):
+    """True for a real, finite number. False for NaN, infinity, None, text, or True/False.
+
+    Needed because the depth camera reports NaN for pixels it can't measure,
+    and every comparison with NaN is False, so NaN slips past normal checks.
+    """
+    if isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except TypeError:
+        return False
 
 
 class SnakePlanner:
@@ -52,8 +68,25 @@ class SnakePlanner:
         spacing:      distance between legs, meters (from camera footprint, Q4)
         margin:       distance to stay away from the walls, meters
         """
+        # Reject bad settings now, before takeoff, rather than fly a broken route.
+        settings = {
+            "field_width": field_width,
+            "field_length": field_length,
+            "altitude": altitude,
+            "spacing": spacing,
+            "margin": margin,
+        }
+        for name in settings:
+            if not is_finite_number(settings[name]):
+                raise ValueError(name + " must be a finite number, got " + repr(settings[name]))
+        if field_width <= 0 or field_length <= 0:
+            raise ValueError("field size must be positive")
+        if altitude <= 0:
+            raise ValueError("altitude must be positive")
         if spacing <= 0:
             raise ValueError("spacing must be positive")
+        if margin < 0:
+            raise ValueError("margin can't be negative (the drone would leave the field)")
         if 2 * margin >= field_width or 2 * margin >= field_length:
             raise ValueError("margin is too large for the field")
 
@@ -85,6 +118,7 @@ class SnakePlanner:
 
         # Detection memory.
         self.sighting_streaks = {}       # color -> list of (x, y, z), current streak
+        self.last_counted_frame = {}     # color -> timestamp of the last sighting counted
         self.confirmed_cubes = {}        # color -> (x, y, z), every cube confirmed so far
         self.located_reported_for = None # color whose TARGET_LOCATED was already logged
 
@@ -120,13 +154,16 @@ class SnakePlanner:
             self.search_start_time = now
             self.pending_events.insert(0, ("SEARCH_STARTED", None, None))
 
-        # 2. Pose check. A bad or old pose means we can't trust anything: hover.
-        pose_age = now - pose.timestamp
-        if not pose.valid or pose_age > MAX_POSE_AGE:
+        # 2. Pose check. A bad, old, or future-dated pose means we can't trust
+        #    anything: hover.
+        if not self.is_usable_pose(pose, now):
+            # "Consecutive" sightings must come from consecutive working
+            # cycles, so a hover cycle breaks every streak (Rule 3).
+            self.sighting_streaks = {}
             return self.make_result(SearchStatus.HOLD, None, None, now)
 
         # 3. Feed this cycle's detections into the confirmation streaks.
-        self.process_detections(detections)
+        self.process_detections(detections, now)
 
         # 4. Target already confirmed? Then we're done searching (Rules 3 and 4).
         if self.target_color is not None and self.target_color in self.confirmed_cubes:
@@ -156,23 +193,74 @@ class SnakePlanner:
         return self.make_result(SearchStatus.SEARCHING, waypoint, None, now)
 
     # ------------------------------------------------------------------
+    # Input checks
+    # ------------------------------------------------------------------
+    # Data from other modules can be wrong in ways that quietly break the
+    # rules: NaN from the depth camera, clocks that disagree, or the same
+    # camera frame handed over several cycles in a row. These checks turn
+    # such data into "don't trust it" instead of letting it through.
+
+    def is_usable_pose(self, pose, now):
+        """True if the pose is valid, made of real numbers, and fresh.
+
+        A pose stamped in the FUTURE also fails: it means the pose source and
+        the hub disagree about the time, so the age can't be trusted.
+        """
+        if not pose.valid:
+            return False
+        for value in (pose.x, pose.y, pose.z, pose.yaw, pose.timestamp, now):
+            if not is_finite_number(value):
+                return False
+        pose_age = now - pose.timestamp
+        if pose_age > MAX_POSE_AGE:
+            return False
+        if pose_age < -CLOCK_TOLERANCE:
+            return False
+        return True
+
+    def is_usable_detection(self, detection, now):
+        """True if a detection is made of real numbers, plausible, and recent."""
+        values = (detection.x, detection.y, detection.z, detection.confidence, detection.timestamp)
+        for value in values:
+            if not is_finite_number(value):
+                return False
+        if detection.confidence < 0.0 or detection.confidence > 1.0:
+            return False
+        detection_age = now - detection.timestamp
+        if detection_age > MAX_DETECTION_AGE:
+            return False
+        if detection_age < -CLOCK_TOLERANCE:
+            return False
+        return True
+
+    # ------------------------------------------------------------------
     # Detections (Rules 3 and 4)
     # ------------------------------------------------------------------
 
-    def process_detections(self, detections):
+    def process_detections(self, detections, now):
         """Update each color's streak and confirm cubes seen 3 updates in a row.
 
         A streak is the run of consecutive updates that each saw the same
         color at roughly the same spot. Any update that misses the color,
         or sees it somewhere else, restarts that color's streak.
+
+        Each sighting in a streak must come from a NEWER camera frame. If the
+        camera is slower than the hub, the same frame can arrive twice; the
+        repeat is skipped (it neither adds to nor breaks the streak), so one
+        blurry frame can never count as three sightings.
         """
         # Colors are checked in a fixed order so results are deterministic (Rule 5).
         for color in CubeColor:
-            best_sighting = self.best_detection_of_color(detections, color)
+            best_sighting = self.best_detection_of_color(detections, color, now)
 
             if best_sighting is None:
                 self.sighting_streaks[color] = []
                 continue
+
+            last_frame_time = self.last_counted_frame.get(color)
+            if last_frame_time is not None and best_sighting.timestamp <= last_frame_time:
+                continue  # same (or older) frame as last time: no new information
+            self.last_counted_frame[color] = best_sighting.timestamp
 
             sighting_position = (best_sighting.x, best_sighting.y, best_sighting.z)
             streak = self.sighting_streaks.get(color, [])
@@ -188,11 +276,13 @@ class SnakePlanner:
                 self.confirmed_cubes[color] = cube_position
                 self.pending_events.append(("CUBE_SEEN", color, cube_position))
 
-    def best_detection_of_color(self, detections, color):
-        """The most confident detection of this color, or None if none qualify."""
+    def best_detection_of_color(self, detections, color, now):
+        """The most confident usable detection of this color, or None if none qualify."""
         best = None
         for detection in detections:
             if detection.color != color:
+                continue
+            if not self.is_usable_detection(detection, now):
                 continue
             if detection.confidence < MIN_CONFIDENCE:
                 continue

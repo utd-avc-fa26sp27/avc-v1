@@ -13,7 +13,9 @@ Two kinds of tests live here:
 Run from the repo root:  python -m pytest -v
 """
 
+import dataclasses
 import math
+import random
 import time
 
 import pytest
@@ -510,12 +512,25 @@ def test_pose_exactly_half_second_old_is_still_usable():
 # ----------------------------------------------------------------------
 
 
+def as_new_frame(detections, now):
+    """The same sightings, stamped as a NEW camera frame taken at `now`."""
+    fresh = []
+    for detection in detections:
+        fresh.append(dataclasses.replace(detection, timestamp=now))
+    return fresh
+
+
 def feed_sightings(planner, sightings_per_update):
-    """Call update once per entry; each entry is the detection list for that cycle."""
+    """Call update once per entry; each entry is the detection list for that cycle.
+
+    Each cycle is a new camera frame (its timestamp is the cycle time), like a
+    real camera. Re-sending one old frame is tested separately.
+    """
     result = None
     now = 0.0
     for detections in sightings_per_update:
-        result = planner.update(good_pose(MARGIN, MARGIN, now), detections, now)
+        frame = as_new_frame(detections, now)
+        result = planner.update(good_pose(MARGIN, MARGIN, now), frame, now)
         now = now + 0.1
     return result
 
@@ -528,7 +543,8 @@ def test_target_confirmed_after_three_consecutive_sightings():
     after_two = feed_sightings(planner, [[yellow], [yellow]])
     assert after_two.status == SearchStatus.SEARCHING
 
-    after_three = planner.update(good_pose(MARGIN, MARGIN, 0.2), [yellow], 0.2)
+    third_frame = as_new_frame([yellow], 0.2)
+    after_three = planner.update(good_pose(MARGIN, MARGIN, 0.2), third_frame, 0.2)
     assert after_three.status == SearchStatus.TARGET_LOCATED
     assert after_three.target_pos == pytest.approx((6.4, 2.0, 0.08))
 
@@ -649,7 +665,8 @@ def test_full_event_sequence_for_a_found_target():
     all_names = []
     now = 0.0
     for step in range(5):
-        result = planner.update(good_pose(MARGIN, MARGIN, now), [yellow], now)
+        frame = as_new_frame([yellow], now)
+        result = planner.update(good_pose(MARGIN, MARGIN, now), frame, now)
         all_names = all_names + event_names(result)
         now = now + 0.1
 
@@ -663,7 +680,8 @@ def test_event_elapsed_time_counts_from_search_start():
     yellow = sighting(CubeColor.YELLOW, 6.4, 2.0, 10.0)
     result = None
     for now in [10.1, 10.2, 10.3]:
-        result = planner.update(good_pose(0.0, 0.0, now), [yellow], now)
+        frame = as_new_frame([yellow], now)
+        result = planner.update(good_pose(0.0, 0.0, now), frame, now)
     cube_seen = result.events[0]
     assert cube_seen.name == "CUBE_SEEN"
     assert cube_seen.elapsed == pytest.approx(0.3)
@@ -688,3 +706,200 @@ def test_update_is_fast_enough():
         planner.update(good_pose(1.0, 1.0, now), detections, now)
         slowest = max(slowest, time.perf_counter() - start)
     assert slowest < 0.020
+
+
+
+# ======================================================================
+# Input checks: bad data from other modules must never break the rules.
+# Each test below failed before the fix and passes after.
+# ======================================================================
+
+NAN = float("nan")
+INFINITY = float("inf")
+
+
+# ----------------------------------------------------------------------
+# Bad settings are rejected before takeoff
+# ----------------------------------------------------------------------
+
+
+def build_planner(field_width=FIELD_SIZE, field_length=FIELD_SIZE,
+                  altitude=ALTITUDE, spacing=SPACING, margin=MARGIN):
+    return SnakePlanner(field_width, field_length, altitude, spacing, margin)
+
+
+BAD_SETTINGS = [
+    {"margin": -1.0},          # waypoints would be outside the field
+    {"altitude": 0.0},
+    {"altitude": -1.3},
+    {"field_width": 0.0},
+    {"field_length": -5.0},
+    {"altitude": NAN},
+    {"spacing": INFINITY},
+    {"field_width": None},
+    {"spacing": "2.0"},        # text, not a number
+    {"spacing": True},         # True counts as 1 in Python; reject it anyway
+]
+
+
+@pytest.mark.parametrize("changes", BAD_SETTINGS)
+def test_rejects_bad_settings(changes):
+    with pytest.raises(ValueError):
+        build_planner(**changes)
+
+
+def test_zero_margin_is_allowed():
+    planner = build_planner(margin=0.0)
+    first_leg, first_waypoint = planner.waypoints[0]
+    assert first_waypoint[0] == 0.0 and first_waypoint[1] == 0.0
+
+
+# ----------------------------------------------------------------------
+# One camera frame can only count once (Rule 3)
+# ----------------------------------------------------------------------
+
+
+def test_one_camera_frame_resent_three_times_does_not_confirm():
+    planner = make_planner()
+    planner.set_target(CubeColor.BLUE)
+    one_frame = sighting(CubeColor.BLUE, 4.0, 4.0, 0.0)  # taken at t = 0.0
+
+    result = None
+    for now in [0.0, 0.1, 0.2]:
+        result = planner.update(good_pose(MARGIN, MARGIN, now), [one_frame], now)
+    assert result.status == SearchStatus.SEARCHING
+
+
+def test_resent_frame_neither_counts_nor_breaks_the_streak():
+    """Camera slower than the hub: frame 0 arrives twice, then frames 1 and 2.
+    That's 3 real frames, so the cube is confirmed on the 4th cycle."""
+    planner = make_planner()
+    planner.set_target(CubeColor.BLUE)
+    frame_0 = sighting(CubeColor.BLUE, 4.0, 4.0, 0.0)
+    frame_1 = sighting(CubeColor.BLUE, 4.0, 4.0, 0.2)
+    frame_2 = sighting(CubeColor.BLUE, 4.0, 4.0, 0.3)
+
+    planner.update(good_pose(MARGIN, MARGIN, 0.0), [frame_0], 0.0)
+    planner.update(good_pose(MARGIN, MARGIN, 0.1), [frame_0], 0.1)  # repeat
+    planner.update(good_pose(MARGIN, MARGIN, 0.2), [frame_1], 0.2)
+    result = planner.update(good_pose(MARGIN, MARGIN, 0.3), [frame_2], 0.3)
+    assert result.status == SearchStatus.TARGET_LOCATED
+
+
+# ----------------------------------------------------------------------
+# Old, future-dated, and non-number detections are ignored
+# ----------------------------------------------------------------------
+
+
+def three_cycles_of(make_detection):
+    """Run 3 cycles; each cycle's detection comes from make_detection(now)."""
+    planner = make_planner()
+    planner.set_target(CubeColor.RED)
+    result = None
+    all_names = []
+    for now in [1.0, 1.1, 1.2]:
+        result = planner.update(good_pose(MARGIN, MARGIN, now), [make_detection(now)], now)
+        all_names = all_names + event_names(result)
+    return result, all_names
+
+
+def test_old_detections_are_ignored():
+    def old(now):
+        return sighting(CubeColor.RED, 5.0, 5.0, now - 0.6)  # 0.6 s old
+    result, names = three_cycles_of(old)
+    assert result.status == SearchStatus.SEARCHING
+
+
+def test_detections_from_the_future_are_ignored():
+    def future(now):
+        return sighting(CubeColor.RED, 5.0, 5.0, now + 1.0)
+    result, names = three_cycles_of(future)
+    assert result.status == SearchStatus.SEARCHING
+
+
+@pytest.mark.parametrize("field_name", ["x", "y", "z", "confidence", "timestamp"])
+@pytest.mark.parametrize("bad_value", [NAN, INFINITY])
+def test_non_number_detection_is_ignored(field_name, bad_value):
+    def broken(now):
+        good = sighting(CubeColor.RED, 5.0, 5.0, now)
+        return dataclasses.replace(good, **{field_name: bad_value})
+    result, names = three_cycles_of(broken)
+    assert result.status == SearchStatus.SEARCHING
+    assert "CUBE_SEEN" not in names
+
+
+def test_confidence_above_one_is_ignored():
+    def impossible(now):
+        return sighting(CubeColor.RED, 5.0, 5.0, now, confidence=1.5)
+    result, names = three_cycles_of(impossible)
+    assert result.status == SearchStatus.SEARCHING
+
+
+def test_good_detections_still_confirm():
+    """Control case for the tests above: fresh, normal sightings do confirm."""
+    def fresh(now):
+        return sighting(CubeColor.RED, 5.0, 5.0, now)
+    result, names = three_cycles_of(fresh)
+    assert result.status == SearchStatus.TARGET_LOCATED
+
+
+# ----------------------------------------------------------------------
+# Bad poses hold
+# ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("field_name", ["x", "y", "z", "yaw", "timestamp"])
+def test_pose_with_nan_holds(field_name):
+    planner = make_planner()
+    bad_pose = dataclasses.replace(good_pose(1.0, 1.0, 0.0), **{field_name: NAN})
+    result = planner.update(bad_pose, [], 0.0)
+    assert result.status == SearchStatus.HOLD
+
+
+def test_nan_hub_clock_holds():
+    planner = make_planner()
+    planner.update(good_pose(1.0, 1.0, 0.0), [], 0.0)
+    result = planner.update(good_pose(1.0, 1.0, 0.0), [], NAN)
+    assert result.status == SearchStatus.HOLD
+
+
+def test_pose_from_the_future_holds():
+    planner = make_planner()
+    result = planner.update(good_pose(1.0, 1.0, 5.0), [], 0.0)  # 5 s ahead
+    assert result.status == SearchStatus.HOLD
+
+
+def test_pose_slightly_ahead_is_tolerated():
+    """Small clock jitter between modules (under 0.1 s) is normal."""
+    planner = make_planner()
+    result = planner.update(good_pose(1.0, 1.0, 0.05), [], 0.0)
+    assert result.status == SearchStatus.SEARCHING
+
+
+# ----------------------------------------------------------------------
+# A hover cycle breaks every streak (Rule 3: consecutive means consecutive)
+# ----------------------------------------------------------------------
+
+
+def test_hover_cycle_breaks_the_streak():
+    planner = make_planner()
+    planner.set_target(CubeColor.RED)
+    bad_pose = Pose(MARGIN, MARGIN, ALTITUDE, 0.0, False, 0.2)
+
+    planner.update(good_pose(MARGIN, MARGIN, 0.0), [sighting(CubeColor.RED, 5.0, 5.0, 0.0)], 0.0)
+    planner.update(good_pose(MARGIN, MARGIN, 0.1), [sighting(CubeColor.RED, 5.0, 5.0, 0.1)], 0.1)
+    held = planner.update(bad_pose, [sighting(CubeColor.RED, 5.0, 5.0, 0.2)], 0.2)
+    assert held.status == SearchStatus.HOLD
+
+    # Without the fix, this third good sighting would confirm (2 + 1).
+    after = planner.update(
+        good_pose(MARGIN, MARGIN, 0.3), [sighting(CubeColor.RED, 5.0, 5.0, 0.3)], 0.3
+    )
+    assert after.status == SearchStatus.SEARCHING
+
+    # Two more fresh sightings complete a new streak of 3.
+    planner.update(good_pose(MARGIN, MARGIN, 0.4), [sighting(CubeColor.RED, 5.0, 5.0, 0.4)], 0.4)
+    final = planner.update(
+        good_pose(MARGIN, MARGIN, 0.5), [sighting(CubeColor.RED, 5.0, 5.0, 0.5)], 0.5
+    )
+    assert final.status == SearchStatus.TARGET_LOCATED
