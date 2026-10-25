@@ -73,19 +73,20 @@ class SnakePlanner:
         self.target_color = None
         self.avoid_zones = []            # list of (x_low, y_low, x_high, y_high)
 
+        # Timing and logging. (Set up before the route, which can queue an event.)
+        self.search_start_time = None
+        self.pending_events = []         # events waiting to go out on the next update
+
         # The route. Each entry is (leg_number, (x, y, z)).
         self.waypoints = []
         self.next_waypoint_index = 0
+        self.coverage_limited = False    # True if zones cut off part of the field
         self.build_route()
 
         # Detection memory.
         self.sighting_streaks = {}       # color -> list of (x, y, z), current streak
         self.confirmed_cubes = {}        # color -> (x, y, z), every cube confirmed so far
         self.located_reported_for = None # color whose TARGET_LOCATED was already logged
-
-        # Timing and logging.
-        self.search_start_time = None
-        self.pending_events = []         # events waiting to go out on the next update
 
     # ------------------------------------------------------------------
     # The three calls the hub makes
@@ -223,8 +224,26 @@ class SnakePlanner:
     # ------------------------------------------------------------------
 
     def build_route(self):
-        """Lay out every waypoint of the snake, leg by leg."""
+        """Lay out every waypoint of the snake, leg by leg.
+
+        Two safeguards for zones that cut the field apart (review Bug 2):
+          1. A zone spanning the field top to bottom is a wall the drone can't
+             get around. The snake only sweeps the side the drone starts on.
+          2. A final safety check: if any hop in the route would still cross a
+             zone, the route ends before that hop. Missing some coverage is
+             better than flying through a banned area.
+        Either case sets coverage_limited and logs a COVERAGE_LIMITED event.
+        """
         self.waypoints = []
+        self.coverage_limited = False
+
+        sweep_min_x, sweep_max_x = self.reachable_x_range()
+        if sweep_min_x is None:
+            self.mark_coverage_limited()
+            return  # nothing reachable at all
+        if sweep_max_x < self.max_x - 1e-9:
+            self.mark_coverage_limited()  # a wall of zones cuts off the far side
+
         leg_y_values = self.compute_leg_y_values()
         previous_leg_last_point = None
 
@@ -233,11 +252,11 @@ class SnakePlanner:
 
             # Even legs fly +x (left to right), odd legs fly -x.
             if leg_number % 2 == 0:
-                start_x = self.min_x
-                end_x = self.max_x
+                start_x = sweep_min_x
+                end_x = sweep_max_x
             else:
-                start_x = self.max_x
-                end_x = self.min_x
+                start_x = sweep_max_x
+                end_x = sweep_min_x
 
             leg_points = self.route_one_leg(leg_y, start_x, end_x)
             if not leg_points:
@@ -257,6 +276,127 @@ class SnakePlanner:
             for x, y in leg_points:
                 self.waypoints.append((leg_number, (x, y, self.altitude)))
             previous_leg_last_point = leg_points[-1]
+
+        if self.cut_route_at_first_unsafe_hop():
+            self.mark_coverage_limited()
+
+    def reachable_x_range(self):
+        """The x range the snake can sweep, given walls of zones.
+
+        A "wall" is a zone that, with clearance, spans the whole flyable height,
+        so the drone can't pass it. The drone starts at the low-x side, so the
+        sweep runs from there up to the first wall. Returns (None, None) if
+        nothing is reachable.
+
+            +---+#+-------+
+            |   |#|       |
+            | ✓ |#|  ✗    |     ✓ swept, ✗ unreachable
+            |   |#|       |
+            +---+#+-------+
+        """
+        walls = []
+        for group in self.touching_zone_groups():
+            # Overall extent of this group of touching zones (with clearance).
+            group_low_x = group[0][0]
+            group_low_y = group[0][1]
+            group_high_x = group[0][2]
+            group_high_y = group[0][3]
+            for x_low, y_low, x_high, y_high in group:
+                group_low_x = min(group_low_x, x_low)
+                group_low_y = min(group_low_y, y_low)
+                group_high_x = max(group_high_x, x_high)
+                group_high_y = max(group_high_y, y_high)
+
+            spans_full_height = group_low_y <= self.min_y and group_high_y >= self.max_y
+            if spans_full_height:
+                walls.append([group_low_x, group_high_x])
+        walls.sort()
+
+        sweep_low_x = self.min_x
+        sweep_high_x = self.max_x
+        for wall_low_x, wall_high_x in walls:
+            if wall_high_x <= sweep_low_x:
+                continue  # wall is behind us
+            if wall_low_x <= sweep_low_x:
+                sweep_low_x = wall_high_x  # wall covers the start side; begin past it
+                continue
+            sweep_high_x = min(sweep_high_x, wall_low_x)  # first wall ahead stops us
+            break
+
+        if sweep_low_x >= sweep_high_x:
+            return None, None
+        return sweep_low_x, sweep_high_x
+
+    def touching_zone_groups(self):
+        """Group zones (with clearance) that touch or overlap each other.
+
+        Two zones stacked end to end act as one wall, so they must be judged
+        together. Returns a list of groups; each group is a list of padded
+        rectangles (x_low, y_low, x_high, y_high).
+        """
+        groups = []
+        for zone in self.avoid_zones:
+            rectangle = self.padded(zone)
+
+            # Pull out every existing group this rectangle touches...
+            merged_group = [rectangle]
+            untouched_groups = []
+            for group in groups:
+                touches = False
+                for other in group:
+                    if self.rectangles_touch(rectangle, other):
+                        touches = True
+                        break
+                if touches:
+                    merged_group = merged_group + group
+                else:
+                    untouched_groups.append(group)
+
+            # ...and replace them with one combined group.
+            untouched_groups.append(merged_group)
+            groups = untouched_groups
+        return groups
+
+    def rectangles_touch(self, first, second):
+        """True if two rectangles overlap or share an edge."""
+        overlap_in_x = first[0] <= second[2] and second[0] <= first[2]
+        overlap_in_y = first[1] <= second[3] and second[1] <= first[3]
+        return overlap_in_x and overlap_in_y
+
+    def cut_route_at_first_unsafe_hop(self):
+        """Safety net: end the route before any waypoint or hop inside a zone.
+
+        Catches every case the route builder can't solve (e.g. two zones
+        stacked into a wall, or a detour that runs into a second zone).
+        Returns True if the route was cut.
+        """
+        for index in range(len(self.waypoints)):
+            leg_number, waypoint = self.waypoints[index]
+            if self.point_inside_any_zone(waypoint[0], waypoint[1]):
+                self.waypoints = self.waypoints[:index]
+                return True
+            if index + 1 < len(self.waypoints):
+                next_leg_number, next_waypoint = self.waypoints[index + 1]
+                from_point = (waypoint[0], waypoint[1])
+                to_point = (next_waypoint[0], next_waypoint[1])
+                if self.segment_crosses_any_zone(from_point, to_point):
+                    self.waypoints = self.waypoints[: index + 1]
+                    return True
+        return False
+
+    def point_inside_any_zone(self, x, y):
+        """True if (x, y) is strictly inside a zone plus clearance. Edges are fine."""
+        for zone in self.avoid_zones:
+            x_low, y_low, x_high, y_high = self.padded(zone)
+            if x_low + 1e-9 < x < x_high - 1e-9 and y_low + 1e-9 < y < y_high - 1e-9:
+                return True
+        return False
+
+    def mark_coverage_limited(self):
+        """Record (once per route build) that part of the field can't be searched."""
+        if not self.coverage_limited:
+            self.coverage_limited = True
+            self.pending_events.append(("COVERAGE_LIMITED", None, None))
 
     def side_step_around_zones(self, from_point, to_point):
         """Extra points needed to hop from one leg to the next without
@@ -305,8 +445,9 @@ class SnakePlanner:
                 continue
             return [corner_a, corner_b]
 
-        # TODO: neither side works (zones packed tightly). Keep the straight
-        # hop for now; a test will flag the setup if it ever matters.
+        # Neither side works (zones packed tightly). Return no side-step; the
+        # safety net in build_route sees the straight hop crosses and ends the
+        # route before it.
         return []
 
     def padded(self, zone):
@@ -420,9 +561,9 @@ class SnakePlanner:
         if not flying_right:
             spans_in_travel_order.reverse()
 
-        # There's a possibility that a zone touching a wall can cover 
-        # the leg's start or end. Move the start to just past that zone, 
-        # and the end to just before it, so no waypoint lands inside a zone.
+        # Bug 1 fix: a zone touching a wall can cover the leg's start or end.
+        # Move the start to just past that zone, and the end to just before it,
+        # so no waypoint lands inside a zone.
         leg_start_x = start_x
         leg_end_x = end_x
 
@@ -451,8 +592,10 @@ class SnakePlanner:
         for entry_x, exit_x, zone_low_y, zone_high_y in spans_in_travel_order:
             detour_y = self.choose_detour_y(zone_low_y, zone_high_y)
             if detour_y is None:
-                # No room to go around: end this leg before the zone.
-                # TODO: decide with the team (resume from the far side instead?).
+                # No room to go around: end this leg before the zone. A single
+                # full-height zone never gets here (reachable_x_range stops the
+                # sweep first); stacked zones can. The safety net in build_route
+                # then ends the route rather than let the next hop cross.
                 points.append((entry_x, leg_y))
                 return self.drop_repeated_points(points)
 
@@ -506,7 +649,8 @@ class SnakePlanner:
         """A y value to fly along while passing a zone. Prefers above, then below.
 
         Returns None if neither side fits inside the flyable area.
-        TODO: the detour itself could cross a different zone.
+        If the detour runs into a different zone, the safety net in
+        build_route ends the route there.
         """
         above = zone_high_y + AVOID_CLEARANCE
         if above <= self.max_y:

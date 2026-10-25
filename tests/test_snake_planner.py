@@ -355,6 +355,122 @@ def test_outcome_wall_zone_leaves_no_gap_outside_zone(zone):
     assert real_gaps == []
 
 
+# ----------------------------------------------------------------------
+# Review Bug 2: zones that cut the field apart
+# ----------------------------------------------------------------------
+
+
+def assert_path_avoids_zones(flight_path, zones):
+    """No segment of the flight (after the takeoff hop) enters any zone."""
+    for i in range(1, len(flight_path) - 1):
+        ax, ay = flight_path[i]
+        bx, by = flight_path[i + 1]
+        for zone in zones:
+            assert not segment_enters_rectangle(ax, ay, bx, by, zone), (
+                "segment " + str(flight_path[i]) + " -> " + str(flight_path[i + 1])
+                + " enters " + str(zone)
+            )
+
+
+def first_update_event_names(planner):
+    result = planner.update(good_pose(0.0, 0.0, 0.0), [], 0.0)
+    return event_names(result)
+
+
+def test_wall_to_wall_zone_sweeps_near_side_without_crossing():
+    zone = (6.0, 0.0, 7.0, 13.7)  # the reviewers' case
+    planner = make_planner()
+    planner.set_avoid([zone])
+    flight_path, result = fly_whole_route(planner)
+
+    assert_path_avoids_zones(flight_path, [zone])
+    assert result.status == SearchStatus.COVERAGE_COMPLETE
+    for x, y in flight_path:
+        assert x <= 6.0  # never reaches the far side
+
+    # The near side is fully covered.
+    near_side = (MARGIN, MARGIN, 6.0 - 0.3, FIELD_SIZE - MARGIN)
+    assert uncovered_spots(flight_path, SPACING / 2, near_side) == []
+
+
+def test_wall_to_wall_zone_reports_coverage_limited():
+    planner = make_planner()
+    planner.set_avoid([(6.0, 0.0, 7.0, 13.7)])
+    assert planner.coverage_limited
+    assert "COVERAGE_LIMITED" in first_update_event_names(planner)
+
+
+def test_full_width_zone_sweeps_bottom_half_without_crossing():
+    zone = (0.0, 6.0, FIELD_SIZE, 7.0)
+    planner = make_planner()
+    planner.set_avoid([zone])
+    flight_path, result = fly_whole_route(planner)
+
+    assert_path_avoids_zones(flight_path, [zone])
+    assert result.status == SearchStatus.COVERAGE_COMPLETE
+    assert planner.coverage_limited
+    for x, y in flight_path:
+        assert y <= 6.0
+
+
+def test_two_stacked_zones_act_as_one_wall():
+    zones = [(6.0, 0.0, 7.0, 7.0), (6.0, 6.5, 7.0, FIELD_SIZE)]
+    planner = make_planner()
+    planner.set_avoid(zones)
+    flight_path, result = fly_whole_route(planner)
+
+    assert_path_avoids_zones(flight_path, zones)
+    assert result.status == SearchStatus.COVERAGE_COMPLETE
+    assert planner.coverage_limited
+    near_side = (MARGIN, MARGIN, 6.0 - 0.3, FIELD_SIZE - MARGIN)
+    assert uncovered_spots(flight_path, SPACING / 2, near_side) == []
+
+
+def test_zones_with_a_gap_between_them_are_not_a_wall():
+    # Offset zones leave a passage, so the whole field stays reachable.
+    planner = make_planner()
+    planner.set_avoid([(2.0, 0.0, 4.0, 7.0), (8.0, 6.5, 10.0, FIELD_SIZE)])
+    assert not planner.coverage_limited
+
+
+def test_open_field_never_reports_coverage_limited():
+    planner = make_planner()
+    assert not planner.coverage_limited
+    assert "COVERAGE_LIMITED" not in first_update_event_names(planner)
+
+
+def test_randomized_zones_never_crossed():
+    """Hundreds of random zone layouts (seeded, so every run is identical).
+
+    Checks the two promises that matter most, whatever the layout:
+    the drone never enters a zone, and the route always finishes.
+    """
+    import random
+
+    generator = random.Random(4485)
+    for case_number in range(150):
+        zones = []
+        for zone_number in range(generator.randint(1, 3)):
+            width = generator.uniform(0.5, 6.0)
+            height = generator.uniform(0.5, 6.0)
+            x_low = generator.uniform(0.0, FIELD_SIZE - width)
+            y_low = generator.uniform(0.0, FIELD_SIZE - height)
+            zones.append((x_low, y_low, x_low + width, y_low + height))
+
+        planner = make_planner()
+        planner.set_avoid(zones)
+        for leg_number, waypoint in planner.waypoints:
+            for zone in zones:
+                assert not point_inside_zone(waypoint[0], waypoint[1], zone), (
+                    "case " + str(case_number) + ": waypoint " + str(waypoint)
+                    + " inside " + str(zone)
+                )
+
+        flight_path, result = fly_whole_route(planner)
+        assert result.status == SearchStatus.COVERAGE_COMPLETE, "case " + str(case_number)
+        assert_path_avoids_zones(flight_path, zones)
+
+
 def test_set_avoid_mid_flight_restarts_current_leg():
     planner = make_planner()
     planner.update(good_pose(0.0, 0.0, 0.0), [], 0.0)
