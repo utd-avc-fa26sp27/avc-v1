@@ -65,6 +65,8 @@ The outcome tests use their own geometry, not the planner's, so a bug in the pla
 ## Using it
 
 ```python
+pip install pytest matplotlib
+
 from search.snake_planner import SnakePlanner
 from mission_control.types import CubeColor, Pose
 
