@@ -4,11 +4,10 @@ Runs the REAL planner (search/snake_planner.py) with a simulated drone that
 flies toward each waypoint at a fixed speed, and a simulated camera that
 "sees" a cube when the drone is within spacing/2 of it. Saves a PNG.
 
-Run from the repo root:
-    python search/plot_snake.py --out ./search/demo1.png
-    python search/plot_snake.py --zones "5,4,8,6" --cube yellow,6.4,9.0 --out ./search/demo2.png
-    python search/plot_snake.py --zones "5,4,8,6;0,3.5,2,4.5" --spacing 1.5 --out ./search/demo3.png
-    python search/plot_snake.py --spacing 1.5 --speed 0.5 --out ./search/demo4.png    # try other settings
+Run from the repo root (images go to plots/, which is git-ignored):
+    python tools/plot_snake.py
+    python tools/plot_snake.py --zones "5,4,8,6" --cube yellow,6.4,9.0
+    python tools/plot_snake.py --zones "5,4,8,6;0,3.5,2,4.5" --spacing 1.5 --out zones.png
 
 Needs matplotlib:  pip install matplotlib
 """
@@ -149,7 +148,8 @@ def main():
     parser.add_argument("--speed", type=float, default=1.0, help="drone speed, m/s")
     parser.add_argument("--zones", default="", help='avoid zones "x0,y0,x1,y1;..."')
     parser.add_argument("--cube", default="", help='target cube "color,x,y"')
-    parser.add_argument("--out", default="snake_plan.png", help="output image file")
+    parser.add_argument("--out", default=os.path.join("plots", "snake_plan.png"),
+                        help="output image file (default: plots/, which git ignores)")
     args = parser.parse_args()
 
     zones = parse_zones(args.zones)
@@ -252,6 +252,9 @@ def main():
                 ncol=3, fontsize=8, frameon=False)
 
     figure.tight_layout()
+    output_folder = os.path.dirname(args.out)
+    if output_folder:
+        os.makedirs(output_folder, exist_ok=True)
     figure.savefig(args.out, dpi=150)
     print("Saved " + args.out + ": " + outcome["status"].value
           + " after " + str(round(outcome["seconds"])) + " s")
