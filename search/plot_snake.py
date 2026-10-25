@@ -4,6 +4,27 @@ Runs the REAL planner (search/snake_planner.py) with a simulated drone that
 flies toward each waypoint at a fixed speed, and a simulated camera that
 "sees" a cube when the drone is within spacing/2 of it. Saves a PNG.
 
+Command-line options (all optional; defaults match the real competition setup).
+    --field     Field size in meters, square (default 13.716 = 15 yd).
+
+    --spacing   Meters between snake legs. Smaller = more legs, better
+                coverage, longer flight. Should come from the camera footprint (Q4).
+
+    --margin    Meters the drone stays away from the walls.
+
+    --altitude  Flight height in meters (sets waypoint z; doesn't change the drawing).
+
+    --speed     Simulated drone speed in m/s. Only affects the flight time shown.
+
+    --zones     Avoid zones as "x0,y0,x1,y1", separated by ";" for several.
+                Example: "5,4,8,6;0,7.5,2,8.5"
+
+    --cube      Target cube as "color,x,y" (red, blue, yellow, black).
+
+                The simulated camera sees it within spacing/2 of the drone.
+                
+    --out       Where to save the image (default plots/snake_plan.png).
+
 Run from the repo root (images go to plots/, which is git-ignored):
     python tools/plot_snake.py
     python tools/plot_snake.py --zones "5,4,8,6" --cube yellow,6.4,9.0
