@@ -6,12 +6,6 @@ description = "Mission control hub and Search module for RTX AVC FA26/SP27"
 requires-python = ">=3.10"
 dependencies = []
 
-[project.optional-dependencies]
-dev = [
-    "pytest>=8",
-    "matplotlib>=3.8,<3.11", # search/plot_snake.py and demo_scenarios.sh only
-]
-
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]    # Lets tests import mission_control and search.
