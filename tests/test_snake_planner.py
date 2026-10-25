@@ -293,6 +293,68 @@ def test_outcome_side_step_still_covers_field_outside_zone(zone):
     assert real_gaps == []
 
 
+# Zones that touch a wall or sit in a corner (review Bug 1).
+WALL_ZONES = [
+    (0.0, 4.5, 2.5, 5.5),                        # left wall, covers a leg start
+    (11.5, 6.5, FIELD_SIZE, 7.5),                # right wall, covers a leg end
+    (5.0, 0.0, 7.0, 1.5),                        # bottom wall
+    (5.0, 12.5, 7.0, FIELD_SIZE),                # top wall
+    (0.0, 0.0, 2.0, 2.0),                        # bottom-left corner (start corner)
+    (11.7, 11.7, FIELD_SIZE, FIELD_SIZE),        # top-right corner
+]
+
+
+def point_inside_zone(x, y, zone):
+    x_low, y_low, x_high, y_high = zone
+    return x_low < x < x_high and y_low < y < y_high
+
+
+@pytest.mark.parametrize("zone", WALL_ZONES)
+def test_no_waypoint_inside_wall_zone(zone):
+    planner = make_planner()
+    planner.set_avoid([zone])
+    for leg_number, waypoint in planner.waypoints:
+        assert not point_inside_zone(waypoint[0], waypoint[1], zone), str(waypoint)
+
+
+@pytest.mark.parametrize("zone", WALL_ZONES)
+def test_outcome_flight_path_never_enters_wall_zone(zone):
+    planner = make_planner()
+    planner.set_avoid([zone])
+    flight_path, result = fly_whole_route(planner)
+
+    # Start at index 1: the takeoff hop from the origin isn't planned by Search.
+    # (A zone over the start corner means the drone takes off inside it, which
+    # is a hub/rules question, not a route question.)
+    for i in range(1, len(flight_path) - 1):
+        ax, ay = flight_path[i]
+        bx, by = flight_path[i + 1]
+        assert not segment_enters_rectangle(ax, ay, bx, by, zone), (
+            "segment " + str(flight_path[i]) + " -> " + str(flight_path[i + 1])
+        )
+    assert result.status == SearchStatus.COVERAGE_COMPLETE
+
+
+@pytest.mark.parametrize("zone", WALL_ZONES)
+def test_outcome_wall_zone_leaves_no_gap_outside_zone(zone):
+    planner = make_planner()
+    planner.set_avoid([zone])
+    flight_path, result = fly_whole_route(planner)
+    flyable_area = (MARGIN, MARGIN, FIELD_SIZE - MARGIN, FIELD_SIZE - MARGIN)
+
+    clearance = 0.3
+    x_low, y_low, x_high, y_high = zone
+    real_gaps = []
+    for x, y in uncovered_spots(flight_path, SPACING / 2, flyable_area):
+        inside_padded_zone = (
+            x_low - clearance <= x <= x_high + clearance
+            and y_low - clearance <= y <= y_high + clearance
+        )
+        if not inside_padded_zone:
+            real_gaps.append((x, y))
+    assert real_gaps == []
+
+
 def test_set_avoid_mid_flight_restarts_current_leg():
     planner = make_planner()
     planner.update(good_pose(0.0, 0.0, 0.0), [], 0.0)
