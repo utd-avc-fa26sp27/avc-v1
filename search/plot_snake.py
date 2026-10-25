@@ -169,7 +169,7 @@ def main():
     parser.add_argument("--speed", type=float, default=1.0, help="drone speed, m/s")
     parser.add_argument("--zones", default="", help='avoid zones "x0,y0,x1,y1;..."')
     parser.add_argument("--cube", default="", help='target cube "color,x,y"')
-    parser.add_argument("--out", default=os.path.join("plots", "snake_plan.png"),
+    parser.add_argument("--out", default=os.path.join("search", "plots", "snake_plan.png"),
                         help="output image file (default: plots/, which git ignores)")
     args = parser.parse_args()
 
