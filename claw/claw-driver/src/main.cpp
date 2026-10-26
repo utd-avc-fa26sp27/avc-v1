@@ -60,18 +60,20 @@ void processCommand(String command) {
         claw.writeMicroseconds(FULL_CLOSE_US);
         pktOut.setPayload("claw_closed");
         pktOut.sendPacket();
-    } else if(command.startsWith("set_position ")) {
-        float val = command.substring(command.indexOf(" ")).toFloat();
-        String res = "claw_position ";
-        res.concat(val);
-        pktOut.setPayload(res.c_str());
+    } else if(command.startsWith("set_position")) {
+        float val = command.substring(command.indexOf(' ')).toFloat();
+        //String res = "claw_position ";
+        //res.concat(String(val));
+        setClawPosition(val);
+        pktOut.setPayload(command.c_str());
+        pktOut.sendPacket();
     } else {
         pktOut.setPayload("invalid_command");
         pktOut.sendPacket();
     }
 }
 
-void setClawPosition(int position) {
-    int val = FULL_OPEN_US + (position / 100.0f * (FULL_OPEN_US - FULL_CLOSE_US));
+void setClawPosition(float position) {
+    int val = FULL_OPEN_US + (position / 100.0f * (FULL_CLOSE_US - FULL_OPEN_US));
     claw.writeMicroseconds(val);
 }
