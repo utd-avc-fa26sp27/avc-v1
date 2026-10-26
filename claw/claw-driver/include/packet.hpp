@@ -36,25 +36,35 @@ static_assert(sizeof(PacketHeader) == 8, "Packet header must be 8 bytes - ensure
 static constexpr size_t MAX_PAYLOAD_BYTES = 128 - sizeof(PacketHeader);
 
 class Packet {
-private:
+protected:
     //inline static uint16_t s_currSequenceNo = 0;
     //inline static bool s_isMaster = false;
     PacketHeader m_header;
     uint8_t m_payload[MAX_PAYLOAD_BYTES] = {0};
 public:
     //static bool begin(unsigned long baud, bool isMaster = false);
-
-    PacketReadStatus readPacket();
-    bool sendPacket(uint16_t sequenceNo = 0);
+    
     bool validateChecksum();
-    void printPacket(HardwareSerial &serialOut);
-
-    void setPayload(const uint8_t *payload, uint16_t size);
-    void setPayload(const char* str);
+    virtual void printPacket(HardwareSerial &serialOut);
 
     uint8_t *getPayload();
     const char *getPayloadString();
     size_t getPayloadSize();
+};
+
+// For reading in packets
+class PacketIn : public Packet {
+public:
+    PacketReadStatus readPacket();
+};
+
+// For outputting a packet
+class PacketOut : public Packet {
+public:
+    bool sendPacket(uint16_t sequenceNo = 0);
+
+    void setPayload(const uint8_t *payload, uint16_t size);
+    void setPayload(const char* str);
 };
 
 #endif

@@ -103,12 +103,50 @@ uint8_t calculateChecksum(const uint8_t *data, size_t size) {
 	return true;
 }*/
 
+bool Packet::validateChecksum() {
+	uint8_t checksum = this->m_header.checksum;
+	for(size_t i = 0; i < this->getPayloadSize(); ++i) {
+		checksum += this->getPayload()[i];
+	}
+	return checksum == 0xFF;
+}
+
+/**
+ * Prints the packet to specified serial device
+ * @param serialOut the serial device to output to
+ */
+void Packet::printPacket(HardwareSerial &serialOut) {
+	serialOut.println("=============PACKET=============");
+	serialOut.printf("Preamble:                 0x%04X\n", static_cast<uint16_t>(this->m_header.preamble[0]) << 8 | this->m_header.preamble[1]);
+	serialOut.printf("Payload size: %18u\n", (unsigned int)this->m_header.payloadSize);
+	serialOut.printf("Sequence:     %18u\n", (unsigned int)this->m_header.sequence);
+	serialOut.printf("Checksum:                 0x%04X\n", (unsigned int)this->m_header.checksum);
+	serialOut.printf("------------Payload-------------");
+	for(int i = 0; i < this->m_header.payloadSize; ++i) {
+		if(i % 32 == 0) serialOut.println();
+		serialOut.printf("%c", (char)this->m_payload[i]);
+	}
+	serialOut.println("\n===========END PACKET===========\n");
+}
+
+uint8_t *Packet::getPayload() {
+	return this->m_payload;
+}
+
+const char *Packet::getPayloadString() {
+	return reinterpret_cast<char *>(this->getPayload());
+}
+
+size_t Packet::getPayloadSize() {
+	return this->m_header.payloadSize;
+}
+
 /**
  * Reads the next available packet and places its data in pkt
  * @param pkt the packet we want to put data into
- * @return `true` if packet successfully read, `false` if not
+ * @return a packet read status depending on if successful read or not
  */
-PacketReadStatus Packet::readPacket() {
+PacketReadStatus PacketIn::readPacket() {
 
 	// Guard: Ensure there exists enough bytes for a packet header
 	if(Serial.available() < sizeof(PacketHeader))
@@ -154,7 +192,7 @@ PacketReadStatus Packet::readPacket() {
  * Sends the packet over serial
  * @param sequenceNo The sequence number to assign to the packet
  */
-bool Packet::sendPacket(uint16_t sequenceNo) {
+bool PacketOut::sendPacket(uint16_t sequenceNo) {
 
 	uint16_t packetSize = sizeof(PacketHeader) + sizeof(uint8_t) * this->m_header.payloadSize;
 
@@ -178,33 +216,7 @@ bool Packet::sendPacket(uint16_t sequenceNo) {
 
 }
 
-bool Packet::validateChecksum() {
-	uint8_t checksum = this->m_header.checksum;
-	for(size_t i = 0; i < this->getPayloadSize(); ++i) {
-		checksum += this->getPayload()[i];
-	}
-	return checksum == 0xFF;
-}
-
-/**
- * Prints the packet to specified serial device
- * @param serialOut the serial device to output to
- */
-void Packet::printPacket(HardwareSerial &serialOut) {
-	serialOut.println("=============PACKET=============");
-	serialOut.printf("Preamble:                 0x%04X\n", static_cast<uint16_t>(this->m_header.preamble[0]) << 8 | this->m_header.preamble[1]);
-	serialOut.printf("Payload size: %18u\n", (unsigned int)this->m_header.payloadSize);
-	serialOut.printf("Sequence:     %18u\n", (unsigned int)this->m_header.sequence);
-	serialOut.printf("Checksum:                 0x%04X\n", (unsigned int)this->m_header.checksum);
-	serialOut.printf("------------Payload-------------");
-	for(int i = 0; i < this->m_header.payloadSize; ++i) {
-		if(i % 32 == 0) serialOut.println();
-		serialOut.printf("%c", (char)this->m_payload[i]);
-	}
-	serialOut.println("\n===========END PACKET===========\n");
-}
-
-void Packet::setPayload(const uint8_t *payload, uint16_t size) {
+void PacketOut::setPayload(const uint8_t *payload, uint16_t size) {
 	for(size_t i = 0; i < size; ++i) {
 		this->m_payload[i] = payload[i];
 	}
@@ -212,18 +224,6 @@ void Packet::setPayload(const uint8_t *payload, uint16_t size) {
 	this->m_header.payloadSize = constrain(size, 0, MAX_PAYLOAD_BYTES);
 }
 
-void Packet::setPayload(const char* str) {
+void PacketOut::setPayload(const char* str) {
 	this->setPayload(reinterpret_cast<const uint8_t *>(str), strlen(str) + 1);
-}
-
-uint8_t *Packet::getPayload() {
-	return this->m_payload;
-}
-
-const char *Packet::getPayloadString() {
-	return reinterpret_cast<char *>(this->getPayload());
-}
-
-size_t Packet::getPayloadSize() {
-	return this->m_header.payloadSize;
 }
