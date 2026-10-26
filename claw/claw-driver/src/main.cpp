@@ -62,10 +62,10 @@ void processCommand(String command) {
         pktOut.sendPacket();
     } else if(command.startsWith("set_position")) {
         float val = command.substring(command.indexOf(' ')).toFloat();
-        //String res = "claw_position ";
-        //res.concat(String(val));
+        String res = "claw_position ";
+        res.concat(String(val));
         setClawPosition(val);
-        pktOut.setPayload(command.c_str());
+        pktOut.setPayload(res.c_str());
         pktOut.sendPacket();
     } else {
         pktOut.setPayload("invalid_command");
