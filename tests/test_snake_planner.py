@@ -20,7 +20,7 @@ import time
 
 import pytest
 
-from mission_control.types import CubeColor, Detection, Pose, SearchStatus
+from command_center.types import CubeColor, Detection, Pose, SearchStatus
 from search.snake_planner import (
     AVOID_CLEARANCE,
     SAFETY_BUFFER,

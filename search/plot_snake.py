@@ -47,7 +47,7 @@ from matplotlib.patches import Circle, Polygon, Rectangle
 # Let this script import the project's packages when run from the repo root.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from mission_control.types import CubeColor, Detection, Pose, SearchStatus  # noqa: E402
+from command_center.types import CubeColor, Detection, Pose, SearchStatus  # noqa: E402
 from search.snake_planner import SnakePlanner  # noqa: E402
 
 # Colors (one job each).
