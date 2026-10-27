@@ -45,7 +45,8 @@ class Detection:
 
 @dataclass(frozen=True)
 class SearchEvent:
-    """One Appendix B log entry: SEARCH_STARTED, CUBE_SEEN, TARGET_CHANGED, TARGET_LOCATED."""
+    """One Appendix B log entry: SEARCH_STARTED, CUBE_SEEN, TARGET_CHANGED,
+    TARGET_LOCATED, or COVERAGE_LIMITED (contract Rule 6)."""
     name: str
     elapsed: float                # seconds since the search started
     color: CubeColor | None = None
@@ -58,5 +59,5 @@ class SearchResult:
     status: SearchStatus
     waypoint: Position | None     # where to fly next
     target_pos: Position | None   # set only when TARGET_LOCATED
-    progress: float               # 0 to 1, share of the field covered
+    progress: float               # 0 to 1, share of waypoints done (not floor area)
     events: list[SearchEvent] = field(default_factory=list)
