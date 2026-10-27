@@ -1,11 +1,11 @@
 # Records the Python version, project name and how to run tests.
 [project]
-name = "avc-mission"
+name = "avc-command-center"
 version = "0.1.0"
-description = "Mission control hub and Search module for RTX AVC FA26/SP27"
+description = "Command center hub and Search module for RTX AVC FA26/SP27"
 requires-python = ">=3.10"
 dependencies = []
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["."]    # Lets tests import mission_control and search.
+pythonpath = ["."]    # Lets tests import command_center and search.

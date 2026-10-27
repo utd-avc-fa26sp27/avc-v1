@@ -27,7 +27,7 @@ y ↑
 ```
 
 ## API
-The complete list of ways the mission controller can talk to Search.
+The complete list of ways the command center controller can talk to Search.
 
 ```python
 # SnakePlanner: creates the planner object with the field size and sweep settings.

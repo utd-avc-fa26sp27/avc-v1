@@ -8,7 +8,7 @@
 set -e
 
 # Run from the repo root, wherever the script is called from.
-# (plot_snake.py imports search and mission_control from there.)
+# (plot_snake.py imports search and command_center from there.)
 cd "$(dirname "$0")/.."
 
 OUT="search/plots"

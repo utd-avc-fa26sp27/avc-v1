@@ -7,7 +7,7 @@ It implements [`docs/search-interface-contract.md`](../docs/search-interface-con
 
 | File | What it is |
 |---|---|
-| `snake_planner.py` | The planner. The only file the mission control hub uses. |
+| `snake_planner.py` | The planner. The only file the command center hub uses. |
 | `plot_snake.py` | Draws one simulated search run as a picture. Demo and debugging only. |
 | `demo_scenarios.sh` | Runs `plot_snake.py` on a set of common scenarios and edge cases. |
 | `plots/` | Where the pictures go (git-ignored). |
@@ -90,7 +90,7 @@ The outcome tests use their own geometry, not the planner's, so a bug in the pla
 ## See it
 
 ```bash
-bash search/demo_scenarios.sh
+bash search/snake_search_demo.sh
 ```
 
 Draws 13 scenarios (open field, target found, zones on walls and corners, zones that cut the field) into `search/plots/`.
@@ -99,7 +99,7 @@ Draws 13 scenarios (open field, target found, zones on walls and corners, zones 
 
 ```python
 from search.snake_planner import SnakePlanner
-from mission_control.types import CubeColor, Pose
+from command_center.types import CubeColor, Pose
 
 planner = SnakePlanner(field_width=13.716, field_length=13.716,
                        altitude=1.3, spacing=2.0, margin=1.0)
@@ -129,6 +129,6 @@ Tests prove the plan works on paper. These still need real-world checks:
 - When zones cut the field, the unreachable part is skipped, not swept by another route (logged as `COVERAGE_LIMITED`).
 - If a zone covers the drone mid-flight, or there's no safe way back to the route, the route ends; the hub decides what's next (Q7).
 - Changing avoid zones mid-flight may re-fly part of the current leg.
-- A waypoint the drone can never get within 0.3 m of (wind, drift) leaves it `SEARCHING` forever; the hub's mission clock must catch this.
+- A waypoint the drone can never get within 0.3 m of (wind, drift) leaves it `SEARCHING` forever; the command center hub's mission clock must catch this.
 - Assumes one cube per color (Q8). A false confirmation can't be cleared.
 - A target cube inside an avoid zone is still reported; the hub must not fly into the zone to reach it.
