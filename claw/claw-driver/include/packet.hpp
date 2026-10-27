@@ -10,7 +10,6 @@
 
 #include <Arduino.h>
 
-static constexpr size_t MAX_PAYLOAD_BYTES = 128 - sizeof(PacketHeader);
 static constexpr uint8_t PREAMBLE_PART1 = 0xAA;
 static constexpr uint8_t PREAMBLE_PART2 = 0xAB;
 
@@ -33,6 +32,8 @@ struct PacketHeader {
 };
 #pragma pack(pop)
 static_assert(sizeof(PacketHeader) == 8, "Packet header must be 8 bytes - ensure there is no struct padding by compiler");
+
+static constexpr size_t MAX_PAYLOAD_BYTES = 128 - sizeof(PacketHeader);
 
 class Packet {
 private:
