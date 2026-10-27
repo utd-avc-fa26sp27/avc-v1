@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import math
 
-from mission_control.types import (
+from command_center.types import (
     CubeColor,
     Detection,
     Pose,
@@ -113,7 +113,7 @@ class SnakePlanner:
         self.min_y = margin
         self.max_y = field_length - margin
 
-        # Mission inputs.
+        # Command center inputs.
         self.target_color = None
         self.avoid_zones = []            # list of (x_low, y_low, x_high, y_high)
 
