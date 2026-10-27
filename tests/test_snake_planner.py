@@ -21,7 +21,12 @@ import time
 import pytest
 
 from mission_control.types import CubeColor, Detection, Pose, SearchStatus
-from search.snake_planner import SnakePlanner
+from search.snake_planner import (
+    AVOID_CLEARANCE,
+    SAFETY_BUFFER,
+    WAYPOINT_REACHED_RADIUS,
+    SnakePlanner,
+)
 
 # A realistic setup: 15-yard field, 2 m between legs, 1 m from the walls.
 FIELD_SIZE = 13.716
@@ -282,7 +287,7 @@ def test_outcome_side_step_still_covers_field_outside_zone(zone):
     flight_path, result = fly_whole_route(planner)
     flyable_area = (MARGIN, MARGIN, FIELD_SIZE - MARGIN, FIELD_SIZE - MARGIN)
 
-    clearance = 0.3
+    clearance = AVOID_CLEARANCE
     x_low, y_low, x_high, y_high = zone
     real_gaps = []
     for x, y in uncovered_spots(flight_path, SPACING / 2, flyable_area):
@@ -344,7 +349,7 @@ def test_outcome_wall_zone_leaves_no_gap_outside_zone(zone):
     flight_path, result = fly_whole_route(planner)
     flyable_area = (MARGIN, MARGIN, FIELD_SIZE - MARGIN, FIELD_SIZE - MARGIN)
 
-    clearance = 0.3
+    clearance = AVOID_CLEARANCE
     x_low, y_low, x_high, y_high = zone
     real_gaps = []
     for x, y in uncovered_spots(flight_path, SPACING / 2, flyable_area):
@@ -391,7 +396,7 @@ def test_wall_to_wall_zone_sweeps_near_side_without_crossing():
         assert x <= 6.0  # never reaches the far side
 
     # The near side is fully covered.
-    near_side = (MARGIN, MARGIN, 6.0 - 0.3, FIELD_SIZE - MARGIN)
+    near_side = (MARGIN, MARGIN, 6.0 - AVOID_CLEARANCE, FIELD_SIZE - MARGIN)
     assert uncovered_spots(flight_path, SPACING / 2, near_side) == []
 
 
@@ -424,7 +429,7 @@ def test_two_stacked_zones_act_as_one_wall():
     assert_path_avoids_zones(flight_path, zones)
     assert result.status == SearchStatus.COVERAGE_COMPLETE
     assert planner.coverage_limited
-    near_side = (MARGIN, MARGIN, 6.0 - 0.3, FIELD_SIZE - MARGIN)
+    near_side = (MARGIN, MARGIN, 6.0 - AVOID_CLEARANCE, FIELD_SIZE - MARGIN)
     assert uncovered_spots(flight_path, SPACING / 2, near_side) == []
 
 
@@ -903,3 +908,190 @@ def test_hover_cycle_breaks_the_streak():
         good_pose(MARGIN, MARGIN, 0.5), [sighting(CubeColor.RED, 5.0, 5.0, 0.5)], 0.5
     )
     assert final.status == SearchStatus.TARGET_LOCATED
+
+
+# ======================================================================
+# Review round 3. Tests above "teleport" the drone between waypoints.
+# A real drone flies at a set speed and turns early (within the reach
+# radius), and after a reroute it starts wherever it happens to be.
+# The REALISTIC FLYER below does both, so these bugs can't hide.
+# ======================================================================
+
+TICK_SECONDS = 0.1
+FLYER_SPEED = 1.0  # m/s, so 0.1 m per tick
+
+
+def distance_to_rectangle(x, y, rectangle):
+    """Floor distance from (x, y) to the rectangle (0 if inside)."""
+    x_low, y_low, x_high, y_high = rectangle
+    gap_x = max(x_low - x, 0.0, x - x_high)
+    gap_y = max(y_low - y, 0.0, y - y_high)
+    return math.hypot(gap_x, gap_y)
+
+
+def step_toward(x, y, target):
+    """Move one tick toward target at FLYER_SPEED."""
+    step = FLYER_SPEED * TICK_SECONDS
+    distance = math.hypot(target[0] - x, target[1] - y)
+    if distance <= step:
+        return target[0], target[1]
+    return x + (target[0] - x) / distance * step, y + (target[1] - y) / distance * step
+
+
+class RealisticFlight:
+    """Flies a simulated drone using the planner's answers, one tick at a time."""
+
+    def __init__(self, planner):
+        self.planner = planner
+        self.x = 0.0
+        self.y = 0.0
+        self.now = 0.0
+        self.result = None
+        self.event_names = []
+        self.positions = []  # every position after the first waypoint is reached
+
+    def tick(self):
+        """One hub cycle. Returns False once the planner stops SEARCHING."""
+        pose = good_pose(self.x, self.y, self.now)
+        self.result = self.planner.update(pose, [], self.now)
+        self.event_names = self.event_names + event_names(self.result)
+        if self.result.status != SearchStatus.SEARCHING:
+            return False
+        self.x, self.y = step_toward(self.x, self.y, self.result.waypoint)
+        self.now = round(self.now + TICK_SECONDS, 6)
+        # Skip the takeoff hop from the origin: the hub plans that, not Search.
+        if self.planner.next_waypoint_index >= 1:
+            self.positions.append((self.x, self.y))
+        return True
+
+    def fly_until_done(self, max_ticks=20000):
+        for tick_number in range(max_ticks):
+            if not self.tick():
+                return
+        raise AssertionError("flight never finished")
+
+    def fly_until_on_leg_at_or_past_x(self, leg_number, x_limit, max_ticks=20000):
+        """Fly until the drone is on leg_number (flying -x) at or past x_limit."""
+        for tick_number in range(max_ticks):
+            self.tick()
+            on_leg = self.planner.current_leg_number() == leg_number
+            if on_leg and self.x <= x_limit:
+                return
+        raise AssertionError("never reached that point")
+
+    def closest_approach(self, zones):
+        closest = float("inf")
+        for x, y in self.positions:
+            for zone in zones:
+                closest = min(closest, distance_to_rectangle(x, y, zone))
+        return closest
+
+
+# ----------------------------------------------------------------------
+# Issue #2: corner cutting must not eat the safety buffer
+# ----------------------------------------------------------------------
+
+
+def test_clearance_is_reach_radius_plus_safety_buffer():
+    """The rule behind the clearance. If someone changes one number, this
+    still holds, so corner cutting can never use up the safety buffer."""
+    assert AVOID_CLEARANCE == pytest.approx(WAYPOINT_REACHED_RADIUS + SAFETY_BUFFER)
+    assert SAFETY_BUFFER > 0
+
+
+CORNER_SCENARIOS = [
+    [(5.0, 4.0, 8.0, 6.0)],            # the reviewers' standard zone (was 2.6 cm)
+    [(5.0, 4.0, 8.0, 6.0), (0.0, 7.5, 2.0, 8.5)],
+    [(6.0, 0.0, 7.0, 13.7)],           # wall to wall
+    [(0.0, 6.0, FIELD_SIZE, 7.0)],     # full width
+] + [[zone] for zone in STEP_OVER_ZONES] + [[zone] for zone in WALL_ZONES]
+
+
+@pytest.mark.parametrize("zones", CORNER_SCENARIOS)
+def test_outcome_corner_cutting_keeps_safety_buffer(zones):
+    planner = make_planner()
+    planner.set_avoid(zones)
+    flight = RealisticFlight(planner)
+    flight.fly_until_done()
+    assert flight.result.status == SearchStatus.COVERAGE_COMPLETE
+    assert flight.closest_approach(zones) >= SAFETY_BUFFER - 1e-6
+
+
+def test_outcome_corner_cutting_keeps_safety_buffer_random_layouts():
+    generator = random.Random(4485)
+    for case_number in range(60):
+        zones = []
+        for zone_number in range(generator.randint(1, 3)):
+            width = generator.uniform(0.5, 6.0)
+            height = generator.uniform(0.5, 6.0)
+            x_low = generator.uniform(0.0, FIELD_SIZE - width)
+            y_low = generator.uniform(0.0, FIELD_SIZE - height)
+            zones.append((x_low, y_low, x_low + width, y_low + height))
+
+        planner = make_planner()
+        planner.set_avoid(zones)
+        flight = RealisticFlight(planner)
+        flight.fly_until_done()
+        closest = flight.closest_approach(zones)
+        assert closest >= SAFETY_BUFFER - 1e-6, (
+            "case " + str(case_number) + ": came within " + str(round(closest, 3))
+            + " m of " + str(zones)
+        )
+
+
+# ----------------------------------------------------------------------
+# Issue #1: a zone added mid-flight must never be crossed
+# ----------------------------------------------------------------------
+
+
+def test_zone_added_mid_flight_ahead_of_drone_is_not_crossed():
+    """The reviewers' case: drone on leg 1 near (8, 3), zone added between
+    it and the leg's start at (12.7, 3)."""
+    planner = make_planner()
+    flight = RealisticFlight(planner)
+    flight.fly_until_on_leg_at_or_past_x(1, 8.0)
+
+    new_zone = (9.5, 2.5, 10.5, 3.5)
+    planner.set_avoid([new_zone])
+    flight.positions = []  # measure only from the moment the zone exists
+    flight.fly_until_done()
+
+    assert flight.closest_approach([new_zone]) >= SAFETY_BUFFER - 1e-6
+    assert flight.result.status == SearchStatus.COVERAGE_COMPLETE
+    assert "COVERAGE_LIMITED" not in flight.event_names  # nothing was skipped
+
+
+def test_zone_dropped_on_top_of_drone_ends_route_and_says_so():
+    planner = make_planner()
+    flight = RealisticFlight(planner)
+    flight.fly_until_on_leg_at_or_past_x(1, 8.0)
+
+    zone_over_drone = (flight.x - 0.5, flight.y - 0.5, flight.x + 0.5, flight.y + 0.5)
+    planner.set_avoid([zone_over_drone])
+    result = planner.update(good_pose(flight.x, flight.y, flight.now), [], flight.now)
+
+    assert result.status == SearchStatus.COVERAGE_COMPLETE  # hub decides what's next
+    assert result.waypoint is None
+    assert "COVERAGE_LIMITED" in event_names(result)
+
+
+def test_zone_added_right_beside_drone_is_passed_safely():
+    """Drone ends up inside the new zone's clearance buffer, but not the zone.
+    It must keep searching without entering the zone."""
+    planner = make_planner()
+    flight = RealisticFlight(planner)
+    flight.fly_until_on_leg_at_or_past_x(1, 8.0)
+
+    nearby_zone = (flight.x + 0.3, flight.y + 0.3, flight.x + 1.0, flight.y + 1.1)
+    planner.set_avoid([nearby_zone])
+    flight.positions = []
+    flight.fly_until_done()
+
+    assert flight.closest_approach([nearby_zone]) > 0.0  # never inside
+    assert flight.result.status == SearchStatus.COVERAGE_COMPLETE
+
+
+def test_zone_set_before_takeoff_needs_no_rejoin():
+    planner = make_planner()
+    planner.set_avoid([(5.0, 4.0, 8.0, 6.0)])
+    assert not planner.needs_safe_rejoin

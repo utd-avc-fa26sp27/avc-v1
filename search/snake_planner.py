@@ -34,8 +34,19 @@ MAX_POSE_AGE = 0.5              # seconds before a pose counts as stale (HOLD)
 MIN_CONFIDENCE = 0.6            # ignore detections below this (Rule 3)
 CONFIRMATIONS_NEEDED = 3        # consecutive updates to confirm a cube (Rule 3)
 CONFIRM_RADIUS = 0.3            # meters; sightings must agree this closely (Rule 3)
-AVOID_CLEARANCE = 0.3           # meters of extra room kept around avoid zones (Rule 2)
 MAX_DETECTION_AGE = 0.5         # seconds; older camera sightings are ignored
+
+# How far the route stays from every avoid zone (Rule 2). Built from its parts
+# so no one can shrink one without seeing the others:
+#   - The drone turns toward the next waypoint up to WAYPOINT_REACHED_RADIUS
+#     early, cutting corners by about that much.
+#   - What's left must still cover position error and overshoot.
+# Both budgets are GUESSES until the drone's real accuracy is measured
+# (no GPS, so it depends on the localization method).
+POSITION_ERROR_BUDGET = 0.2     # meters the drone may be off from its believed pose
+OVERSHOOT_BUDGET = 0.1          # meters the drone may swing wide past a turn
+SAFETY_BUFFER = POSITION_ERROR_BUDGET + OVERSHOOT_BUDGET            # 0.3 m
+AVOID_CLEARANCE = WAYPOINT_REACHED_RADIUS + SAFETY_BUFFER          # 0.6 m
 CLOCK_TOLERANCE = 0.1           # seconds; timestamps further in the future are rejected
 
 
@@ -114,6 +125,7 @@ class SnakePlanner:
         self.waypoints = []
         self.next_waypoint_index = 0
         self.coverage_limited = False    # True if zones cut off part of the field
+        self.needs_safe_rejoin = False   # set by set_avoid(); checked on the next update
         self.build_route()
 
         # Detection memory.
@@ -147,6 +159,13 @@ class SnakePlanner:
         self.build_route()
         self.next_waypoint_index = self.first_index_of_leg_or_later(current_leg)
 
+        # Mid-search, the drone is somewhere along the old route, and the hop
+        # from there back onto the new route might cross the new zone. Only
+        # update() knows where the drone really is, so it checks that hop.
+        # (Before the search starts, the takeoff hop is the hub's job.)
+        if self.search_start_time is not None:
+            self.needs_safe_rejoin = True
+
     def update(self, pose, detections, now):
         """Called every cycle (~10 Hz). Returns a SearchResult."""
         # 1. First call ever: start the search clock.
@@ -177,18 +196,24 @@ class SnakePlanner:
                 SearchStatus.TARGET_LOCATED, None, target_position, now
             )
 
-        # 5. Move on to the next waypoint once the current one is reached.
+        # 5. Zones changed since the last cycle? Make sure the hop from where
+        #    the drone is now back onto the route doesn't cross one.
+        if self.needs_safe_rejoin:
+            self.needs_safe_rejoin = False
+            self.rejoin_route_from(pose.x, pose.y)
+
+        # 6. Move on to the next waypoint once the current one is reached.
         if self.next_waypoint_index < len(self.waypoints):
             leg_number, waypoint = self.waypoints[self.next_waypoint_index]
             distance = horizontal_distance(pose.x, pose.y, waypoint[0], waypoint[1])
             if distance <= WAYPOINT_REACHED_RADIUS:
                 self.next_waypoint_index = self.next_waypoint_index + 1
 
-        # 6. Ran out of waypoints: the whole field has been swept.
+        # 7. Ran out of waypoints: the whole field has been swept.
         if self.next_waypoint_index >= len(self.waypoints):
             return self.make_result(SearchStatus.COVERAGE_COMPLETE, None, None, now)
 
-        # 7. Otherwise keep flying the snake.
+        # 8. Otherwise keep flying the snake.
         leg_number, waypoint = self.waypoints[self.next_waypoint_index]
         return self.make_result(SearchStatus.SEARCHING, waypoint, None, now)
 
@@ -308,6 +333,102 @@ class SnakePlanner:
             total_z = total_z + z
         count = len(positions)
         return (total_x / count, total_y / count, total_z / count)
+
+    # ------------------------------------------------------------------
+    # Rejoining the route after zones change mid-flight (Rule 2)
+    # ------------------------------------------------------------------
+    # The rebuilt route is safe, but the drone isn't on it: it's wherever it
+    # was when the new zone arrived. This picks a safe way back on, in order:
+    #   1. The earliest waypoint of the current leg reachable in a straight,
+    #      clear line (usually the leg's start, as before).
+    #   2. A side-step around the zone to the leg's start.
+    #   3. The earliest clear waypoint of a later leg (skips some ground,
+    #      so coverage is marked limited).
+    #   4. None of those: end the route here (coverage limited). The hub decides.
+    # Never crossing a zone beats searching more of the field.
+
+    def rejoin_route_from(self, drone_x, drone_y):
+        if self.next_waypoint_index >= len(self.waypoints):
+            return  # route already finished
+
+        # A zone dropped on top of the drone: there's no safe route from here.
+        if self.point_inside_any_real_zone(drone_x, drone_y):
+            self.end_route_at(self.next_waypoint_index)
+            return
+
+        # Inside the clearance buffer (near, but not in, a zone), every line
+        # out "crosses" the buffer. Then only require not crossing a real zone.
+        drone_in_buffer = self.point_inside_any_zone(drone_x, drone_y)
+        drone_point = (drone_x, drone_y)
+
+        current_leg, first_waypoint = self.waypoints[self.next_waypoint_index]
+
+        # 1. Earliest clear waypoint on the current leg.
+        index = self.next_waypoint_index
+        while index < len(self.waypoints):
+            leg_number, waypoint = self.waypoints[index]
+            if leg_number != current_leg:
+                break
+            if self.hop_is_clear(drone_point, waypoint, drone_in_buffer):
+                self.next_waypoint_index = index
+                return
+            index = index + 1
+        first_later_index = index
+
+        # 2. Side-step to the leg's start (not possible from inside the buffer).
+        if not drone_in_buffer:
+            leg_start = (first_waypoint[0], first_waypoint[1])
+            side_step_points = self.side_step_around_zones(drone_point, leg_start)
+            if side_step_points:
+                new_waypoints = []
+                for x, y in side_step_points:
+                    if (x, y) == leg_start:
+                        continue
+                    new_waypoints.append((current_leg, (x, y, self.altitude)))
+                insert_at = self.next_waypoint_index
+                self.waypoints = (
+                    self.waypoints[:insert_at] + new_waypoints + self.waypoints[insert_at:]
+                )
+                return
+
+        # 3. Earliest clear waypoint on a later leg.
+        index = first_later_index
+        while index < len(self.waypoints):
+            leg_number, waypoint = self.waypoints[index]
+            if self.hop_is_clear(drone_point, waypoint, drone_in_buffer):
+                self.next_waypoint_index = index
+                self.mark_coverage_limited()
+                return
+            index = index + 1
+
+        # 4. No safe way back on.
+        self.end_route_at(self.next_waypoint_index)
+
+    def hop_is_clear(self, drone_point, waypoint, drone_in_buffer):
+        """True if flying straight from the drone to the waypoint is safe."""
+        target = (waypoint[0], waypoint[1])
+        if drone_in_buffer:
+            return not self.segment_crosses_any_real_zone(drone_point, target)
+        return not self.segment_crosses_any_zone(drone_point, target)
+
+    def end_route_at(self, index):
+        """Drop every waypoint from index on, and record that coverage is limited."""
+        self.waypoints = self.waypoints[:index]
+        self.mark_coverage_limited()
+
+    def point_inside_any_real_zone(self, x, y):
+        """True if (x, y) is strictly inside a zone itself (no clearance)."""
+        for x_low, y_low, x_high, y_high in self.avoid_zones:
+            if x_low < x < x_high and y_low < y < y_high:
+                return True
+        return False
+
+    def segment_crosses_any_real_zone(self, point_a, point_b):
+        """Like segment_crosses_any_zone, but against the zones themselves."""
+        for zone in self.avoid_zones:
+            if self.segment_crosses_rectangle(point_a, point_b, zone):
+                return True
+        return False
 
     # ------------------------------------------------------------------
     # Route building (Rules 1 and 2)
@@ -651,34 +772,50 @@ class SnakePlanner:
         if not flying_right:
             spans_in_travel_order.reverse()
 
-        # Bug 1 fix: a zone touching a wall can cover the leg's start or end.
-        # Move the start to just past that zone, and the end to just before it,
-        # so no waypoint lands inside a zone.
+        # A zone touching a wall can cover the leg's start or end (review Bug 1).
+        # Skip that part of the leg so no waypoint lands inside a zone. If the
+        # zone's edge is close to this leg, fly along the edge for that part
+        # instead, so the floor right beside the zone is still seen:
+        #
+        #   leg  ======+------------        (zone's edge is just off the leg)
+        #   edge -----+|                    fly the edge, then step onto the leg
+        #        zone  |
         leg_start_x = start_x
         leg_end_x = end_x
+        start_edge_points = []
+        end_edge_points = []
 
         if spans_in_travel_order:
-            first_entry_x, first_exit_x, _, _ = spans_in_travel_order[0]
+            first_entry_x, first_exit_x, first_low_y, first_high_y = spans_in_travel_order[0]
             first_covers_start = self.distance_along_leg(first_entry_x, start_x, flying_right) <= 0
             if first_covers_start:
+                edge_y = self.nearby_edge_y(first_low_y, first_high_y, leg_y)
                 first_covers_end = (
                     self.distance_along_leg(first_exit_x, start_x, flying_right) >= leg_length
                 )
                 if first_covers_end:
-                    return []  # the whole leg is blocked: skip it
+                    # The whole leg is blocked: fly the zone's edge, or skip the leg.
+                    if edge_y is None:
+                        return []
+                    return [(start_x, edge_y), (end_x, edge_y)]
+                if edge_y is not None:
+                    start_edge_points = [(start_x, edge_y), (first_exit_x, edge_y)]
                 leg_start_x = first_exit_x
                 spans_in_travel_order.pop(0)
 
         if spans_in_travel_order:
-            last_entry_x, last_exit_x, _, _ = spans_in_travel_order[-1]
+            last_entry_x, last_exit_x, last_low_y, last_high_y = spans_in_travel_order[-1]
             last_covers_end = (
                 self.distance_along_leg(last_exit_x, start_x, flying_right) >= leg_length
             )
             if last_covers_end:
+                edge_y = self.nearby_edge_y(last_low_y, last_high_y, leg_y)
+                if edge_y is not None:
+                    end_edge_points = [(last_entry_x, edge_y), (end_x, edge_y)]
                 leg_end_x = last_entry_x
                 spans_in_travel_order.pop()
 
-        points = [(leg_start_x, leg_y)]
+        points = start_edge_points + [(leg_start_x, leg_y)]
         for entry_x, exit_x, zone_low_y, zone_high_y in spans_in_travel_order:
             detour_y = self.choose_detour_y(zone_low_y, zone_high_y)
             if detour_y is None:
@@ -695,7 +832,26 @@ class SnakePlanner:
             points.append((exit_x, leg_y))
 
         points.append((leg_end_x, leg_y))
+        points = points + end_edge_points
         return self.drop_repeated_points(points)
+
+    def nearby_edge_y(self, zone_low_y, zone_high_y, leg_y):
+        """The y of the zone's nearest edge (plus clearance) if it's close to this leg.
+
+        "Close" means within one leg spacing, so flying it covers floor this
+        leg would have seen. Returns None if no edge is close or inside the
+        flyable area.
+        """
+        best_edge_y = None
+        candidates = [zone_low_y - AVOID_CLEARANCE, zone_high_y + AVOID_CLEARANCE]
+        for edge_y in candidates:
+            if edge_y < self.min_y or edge_y > self.max_y:
+                continue
+            if abs(edge_y - leg_y) >= self.spacing:
+                continue
+            if best_edge_y is None or abs(edge_y - leg_y) < abs(best_edge_y - leg_y):
+                best_edge_y = edge_y
+        return best_edge_y
 
     def distance_along_leg(self, x, start_x, flying_right):
         """How far x is from the leg's start, measured in the travel direction.
