@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Draws the snake planner in a set of common scenarios and edge cases.
 #
-# Usage (from anywhere):   bash search/snake_search_demo.sh
+# Usage (from anywhere):   bash search/demo_scenarios.sh
 # Output:                  search/plots/*.png   (git-ignored)
 # Needs:                   python3 and matplotlib  (pip install matplotlib)
 
 set -e
 
 # Run from the repo root, wherever the script is called from.
+# (plot_snake.py imports search and mission_control from there.)
 cd "$(dirname "$0")/.."
 
 OUT="search/plots"
@@ -39,12 +40,12 @@ plot 03_tighter_spacing    "1.5 m between legs: more legs, longer flight" \
 plot 04_uneven_spacing     "1.7 m spacing doesn't divide the field: extra last leg" \
      --spacing 1.7
 
-# --- Avoid zones ------------------------------------------------------
+# --- Avoid zones (route keeps 0.6 m clearance) ------------------------
 plot 05_zone_mid_leg       "Zone in the open: leg detours around it" \
      --zones "5,4,8,6"
 plot 06_zone_on_step_over  "Zone between two legs: the hop side-steps it" \
      --zones "0,3.5,2,4.5"
-plot 07_zone_on_wall       "Zone touching a wall: leg starts past it" \
+plot 07_zone_on_wall       "Zone touching a wall: leg flies along its edge" \
      --zones "0,4.5,2.5,5.5"
 plot 08_zone_in_corner     "Zone in the far corner" \
      --zones "11.7,11.7,13.716,13.716"
