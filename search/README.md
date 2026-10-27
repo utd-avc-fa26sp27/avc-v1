@@ -90,7 +90,7 @@ The outcome tests use their own geometry, not the planner's, so a bug in the pla
 ## See it
 
 ```bash
-bash search/demo_scenarios.sh
+bash search/snake_search_demo.sh
 ```
 
 Draws 13 scenarios (open field, target found, zones on walls and corners, zones that cut the field) into `search/plots/`.
