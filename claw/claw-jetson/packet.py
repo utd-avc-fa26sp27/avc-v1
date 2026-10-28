@@ -9,7 +9,7 @@ import time
 import serial
 
 # Must match claw/claw-driver/include/packet.hpp
-MAX_PAYLOAD_BYTES = 128
+MAX_PAYLOAD_BYTES = 128 - 8   # 128-byte packet minus the 8-byte header
 PREAMBLE = b"\xAA\xAB"
 
 # Must match Serial.begin() in claw/claw-driver/src/main.cpp
