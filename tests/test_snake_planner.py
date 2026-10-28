@@ -1095,3 +1095,12 @@ def test_zone_set_before_takeoff_needs_no_rejoin():
     planner = make_planner()
     planner.set_avoid([(5.0, 4.0, 8.0, 6.0)])
     assert not planner.needs_safe_rejoin
+
+
+def test_forget_cube_means_it_must_be_found_again():
+    planner = make_planner()
+    planner.set_target(CubeColor.RED)
+    feed_sightings(planner, [[sighting(CubeColor.RED, 5.0, 5.0, 0.0)]] * 3)
+    planner.forget_cube(CubeColor.RED)
+    result = planner.update(good_pose(MARGIN, MARGIN, 1.0), [], 1.0)
+    assert result.status == SearchStatus.SEARCHING

@@ -166,6 +166,20 @@ class SnakePlanner:
         if self.search_start_time is not None:
             self.needs_safe_rejoin = True
 
+
+    def forget_cube(self, color):
+        """Forget where a cube of this color was confirmed.
+
+        Called by the hub when a cube it was carrying is dropped: the old
+        position is no longer true, so the cube must be found again.
+        """
+        if color in self.confirmed_cubes:
+            del self.confirmed_cubes[color]
+        self.sighting_streaks[color] = []
+        if self.located_reported_for == color:
+            self.located_reported_for = None
+
+
     def update(self, pose, detections, now):
         """Called every cycle (~10 Hz). Returns a SearchResult."""
         # 1. First call ever: start the search clock.
