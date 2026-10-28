@@ -1,46 +1,54 @@
-"""Command Center Hub: runs the mission as a state machine.
+"""Command center hub: runs the mission as a state machine.
 
-Every tick (~10 Hz) the hub:
+Follows Isaac's FSM draft 2 (command_center/FSM_Draft_2.png). Every tick
+(~10 Hz) the hub:
     1. Reads the drone's pose and any new voice commands.
-    2. Checks for ABORT first (kill command or mission time limit), so an
-       abort is never delayed by a tick.
+    2. Checks the two "from many states" rules FIRST, so they're never
+       delayed by a tick:
+         - Emergency (abort command or 7-minute limit), from any state
+         - Cube dropped, from any state after pickup
     3. Runs the current state's behavior. Only that state's modules are
-       called, so the drone can't, say, search while picking up a cube.
+       called, so the drone can't search while picking up a cube.
     4. If the behavior reports an event, follows TRANSITIONS to the next
-       state, logs the change, and runs that state's one-time entry action.
+       state, logs it, and runs that state's one-time entry action.
 
-Style: Moore-style states (each state's behavior lives in one place) with
-one-time entry actions. Transitions only move between states; they carry
-no logic.
+Style: Moore-style states with one-time entry actions. A state can
+transition to ITSELF (Pickup and Read NFC retries): that re-runs its entry
+action, i.e. a fresh attempt.
 
-HOW TO CHANGE THE MISSION (e.g. after the FSM diagram):
+HOW TO CHANGE THE MISSION:
     - Change an arrow:  edit TRANSITIONS.
     - Add a state:      add it to State, give it a row in TRANSITIONS, and
-                        write enter_<state>() / tick_<state>() (both
-                        optional: missing ones simply do nothing).
+                        write enter_<state>() / tick_<state>() (both optional).
     - Change a number:  edit the settings below.
-The hub checks the table on startup and refuses to run if a transition
-points to a state that doesn't exist.
+The hub checks TRANSITIONS on startup and refuses to run if it's broken.
 
-Everything marked PLACEHOLDER is a guess until the team decides.
+Marked PLACEHOLDER = a guess until measured or decided.
+Marked SUGGESTED   = not in draft 2 yet; proposed to Isaac.
 """
 
 from __future__ import annotations
 
+import math
 import time
 from enum import Enum
 
 from command_center.types import SearchStatus
 
 # ----------------------------------------------------------------------
-# Settings (PLACEHOLDERS until measured or decided)
+# Settings
 # ----------------------------------------------------------------------
 
 TICK_HZ = 10
-MISSION_TIME_LIMIT = 7 * 60      # seconds (Rules doc: 7-minute limit)
-TAKEOFF_ALTITUDE = 1.3           # meters
-PICKUP_ALTITUDE = 0.3            # meters above the floor when grabbing a cube
-HOME_POSITION = (0.5, 0.5)       # field frame, inside the start zone
+MISSION_TIME_LIMIT = 7 * 60      # seconds (Rules doc)
+CRUISE_ALTITUDE = 1.3            # meters. PLACEHOLDER (Search contract Q4)
+CENTERING_ALTITUDE = 1.0         # meters while centering. PLACEHOLDER
+CENTER_TOLERANCE = 0.10          # meters off-center that counts as centered. PLACEHOLDER
+CENTER_TIMEOUT = 15.0            # seconds to center before giving up. PLACEHOLDER
+HOME_POSITION = (0.5, 0.5)       # field frame, start area. PLACEHOLDER (Q1)
+PICKUP_MAX_ATTEMPTS = 3          # SUGGESTED (draft 2 retries without a limit)
+NFC_MAX_RETRIES = 3              # draft 2: "NFC message read or 3 retries"
+REQUIRE_START_COMMAND = True     # SUGGESTED: color alone shouldn't launch the drone
 
 
 # ----------------------------------------------------------------------
@@ -49,31 +57,49 @@ HOME_POSITION = (0.5, 0.5)       # field frame, inside the start zone
 
 
 class State(Enum):
-    IDLE = "IDLE"
+    STANDBY = "STANDBY"
     TAKEOFF = "TAKEOFF"
     SEARCH = "SEARCH"
-    APPROACH = "APPROACH"
-    PICKUP = "PICKUP"
-    RETURN = "RETURN"
+    CENTER_ON_CUBE = "CENTER_ON_CUBE"
     LAND = "LAND"
-    DONE = "DONE"
-    ABORT = "ABORT"
+    PICKUP = "PICKUP"
+    READ_NFC = "READ_NFC"
+    RETURN = "RETURN"
+    CENTER_ON_START = "CENTER_ON_START"
+    FINISH = "FINISH"
+    EMERGENCY_LAND = "EMERGENCY_LAND"
 
 
-# In state X, event "y" moves the hub to state Z.  (PLACEHOLDER mission)
+# In state X, event "y" moves the hub to state Z.
 TRANSITIONS = {
-    State.IDLE:     {"start": State.TAKEOFF},
-    State.TAKEOFF:  {"airborne": State.SEARCH},
-    State.SEARCH:   {"target_located": State.APPROACH,
-                     "coverage_complete": State.RETURN},
-    State.APPROACH: {"arrived": State.PICKUP},
-    State.PICKUP:   {"claw_closed": State.RETURN,
-                     "claw_failed": State.RETURN},
-    State.RETURN:   {"arrived": State.LAND},
-    State.LAND:     {"landed": State.DONE},
-    State.ABORT:    {"landed": State.DONE},
-    State.DONE:     {},
+    State.STANDBY:         {"ready": State.TAKEOFF},
+    State.TAKEOFF:         {"airborne_without_cube": State.SEARCH,
+                            "airborne_with_cube": State.RETURN},
+    State.SEARCH:          {"cube_found": State.CENTER_ON_CUBE,
+                            "search_exhausted": State.RETURN},          # SUGGESTED
+    State.CENTER_ON_CUBE:  {"centered": State.LAND,
+                            "cube_lost": State.SEARCH},                 # SUGGESTED
+    State.LAND:            {"landed_at_cube": State.PICKUP,
+                            "landed_at_start": State.FINISH},
+    State.PICKUP:          {"cube_retrieved": State.READ_NFC,
+                            "retry": State.PICKUP,
+                            "grab_failed": State.TAKEOFF},              # SUGGESTED
+    State.READ_NFC:        {"nfc_done": State.TAKEOFF,
+                            "retry": State.READ_NFC},
+    State.RETURN:          {"arrived": State.CENTER_ON_START},
+    State.CENTER_ON_START: {"centered": State.LAND,
+                            "timeout": State.LAND},                     # SUGGESTED
+    State.EMERGENCY_LAND:  {"landed": State.FINISH},
+    State.FINISH:          {},
 }
+
+# "Any state after pickup" in draft 2: where a dropped cube is checked for.
+AFTER_PICKUP_STATES = {
+    State.READ_NFC, State.TAKEOFF, State.RETURN, State.CENTER_ON_START, State.LAND,
+}
+
+# States where the emergency rule doesn't apply (not flying, or already landing).
+NO_EMERGENCY_STATES = {State.STANDBY, State.EMERGENCY_LAND, State.FINISH}
 
 
 def check_transitions(transitions):
@@ -95,33 +121,49 @@ def check_transitions(transitions):
 
 
 class Modules:
-    """Every module the hub talks to, in one bundle.
+    """Every module the hub talks to, in one bundle. Real modules or fakes.
 
-    Real modules or fakes (see fakes.py) both work, as long as they have
-    the methods the hub calls. Those calls are the DRAFT contracts:
+    The calls below are the DRAFT contracts. Every call must return right
+    away; the hub checks progress on later ticks.
 
-      search      SnakePlanner: set_target, set_avoid, update  (real)
-      pose_source get_pose(now) -> Pose
+      search      SnakePlanner: set_target, set_avoid, update, forget_cube (real)
+      pose_source get_pose(now) -> Pose (field frame)
       camera      get_detections(now) -> list of Detection (field frame)
-      voice       get_commands(now) -> list of dicts, e.g.
+                  get_offset(target, now) -> (dx, dy) meters from the drone to
+                    target, or None if not visible. target is a CubeColor or
+                    "start" (the start-area marker).
+      voice       get_commands(now) -> list of dicts:
+                    {"kind": "target", "color": CubeColor}
                     {"kind": "start"} / {"kind": "abort"}
-                    {"kind": "target", "color": "yellow"}
                     {"kind": "avoid", "zones": [(x0, y0, x1, y1), ...]}
-      flight      takeoff(altitude), go_to(x, y, z), hold(), land()
-                  is_airborne(), has_arrived(), has_landed()
-                  All commands return right away; the hub checks progress
-                  on later ticks.
-      claw        send_open(now), send_close(now), get_state(now) ->
-                    "OPEN" | "CLOSED" | "MOVING" | "FAULT"
+      flight      Wraps movement/movement.py (pymavlink). Field frame, meters;
+                  converting to MAVLink NED happens inside flight, not here.
+                  prepare()            connect, guided mode, arm
+                  preflight_status()   "PENDING" | "READY" | "FAILED"
+                  takeoff(altitude)    arms first if needed (ArduPilot
+                                       disarms after landing)
+                  go_to(x, y, z), hold(), land()
+                  is_airborne()        off the ground
+                  has_arrived()        reached the last takeoff altitude
+                                       or go_to target (within tolerance)
+                  has_landed()         on the ground
+      claw        send_open(now), send_close(now)
+                  get_state(now) -> "OPEN" | "CLOSED" | "MOVING" | "FAULT"
+                  has_cube(now) -> True / False   PLACEHOLDER: what really
+                    detects a dropped cube is TBD (draft 2 question)
+      nfc         start_read(now)
+                  get_result(now) -> None (still reading) | message text |
+                    "FAILED"
     """
 
-    def __init__(self, search, pose_source, camera, voice, flight, claw):
+    def __init__(self, search, pose_source, camera, voice, flight, claw, nfc):
         self.search = search
         self.pose_source = pose_source
         self.camera = camera
         self.voice = voice
         self.flight = flight
         self.claw = claw
+        self.nfc = nfc
 
 
 # ----------------------------------------------------------------------
@@ -136,12 +178,24 @@ class Hub:
         check_transitions(self.transitions)
         self.log_function = log
 
-        self.state = State.IDLE
-        self.mission_start_time = None   # set when the mission starts
+        self.state = State.STANDBY
+        self.previous_state = None
+        self.state_entered_at = 0.0
+        self.state_history = [State.STANDBY]
+
+        # Mission memory (the "extended" part of the state machine).
+        self.mission_start_time = None
+        self.target_color = None
+        self.start_requested = False
+        self.preflight_started = False
         self.abort_requested = False
-        self.target_position = None      # from Search, used by APPROACH
-        self.last_waypoint_sent = None   # so go_to isn't re-sent every tick
-        self.state_history = [State.IDLE]
+        self.cube_retrieved = False      # draft 2's "retrieved" flag
+        self.heading_home = False        # True once Return starts: Land then means "at start"
+        self.target_position = None      # from Search, used by Center on Cube
+        self.pickup_attempts = 0
+        self.nfc_attempts = 0
+        self.nfc_message = None
+        self.last_waypoint_sent = None
 
     # -- the one call the run loop makes ----------------------------------
 
@@ -150,9 +204,11 @@ class Hub:
         pose = self.modules.pose_source.get_pose(now)
         self.handle_commands(now)
 
-        # Abort comes first, every tick, from any state.
-        if self.should_abort(now):
-            self.change_state(State.ABORT, "abort", now)
+        # Rules that apply from many states come first, every tick.
+        if self.emergency_needed(now):
+            self.change_state(State.EMERGENCY_LAND, "emergency", now)
+        elif self.cube_was_dropped(now):
+            self.handle_dropped_cube(now)
 
         behavior = getattr(self, "tick_" + self.state.name.lower(), None)
         event = None
@@ -161,7 +217,7 @@ class Hub:
         if event is not None:
             self.follow_transition(event, now)
 
-    # -- commands and abort -----------------------------------------------
+    # -- commands -----------------------------------------------------------
 
     def handle_commands(self, now):
         for command in self.modules.voice.get_commands(now):
@@ -169,18 +225,20 @@ class Hub:
             self.log(now, "command: " + str(command))
             if kind == "abort":
                 self.abort_requested = True
-            elif kind == "start" and self.state == State.IDLE and not self.abort_requested:
-                self.mission_start_time = now
-                self.follow_transition("start", now)
             elif kind == "target":
-                self.modules.search.set_target(command.get("color"))
+                self.target_color = command.get("color")
+                self.modules.search.set_target(self.target_color)
             elif kind == "avoid":
                 self.modules.search.set_avoid(command.get("zones", []))
+            elif kind == "start" and self.state == State.STANDBY:
+                self.start_requested = True
             else:
                 self.log(now, "ignored command (not valid in " + self.state.name + ")")
 
-    def should_abort(self, now):
-        if self.state in (State.ABORT, State.DONE, State.IDLE):
+    # -- rules that apply from many states ------------------------------------
+
+    def emergency_needed(self, now):
+        if self.state in NO_EMERGENCY_STATES:
             return False
         if self.abort_requested:
             return True
@@ -190,25 +248,48 @@ class Hub:
                 return True
         return False
 
+    def cube_was_dropped(self, now):
+        if not self.cube_retrieved or self.state not in AFTER_PICKUP_STATES:
+            return False
+        return self.modules.claw.has_cube(now) is False
+
+    def handle_dropped_cube(self, now):
+        """Draft 2: any state after pickup --cube dropped--> Search."""
+        self.cube_retrieved = False
+        self.heading_home = False
+        self.modules.search.forget_cube(self.target_color)  # it's not where it was
+        if self.modules.flight.is_airborne():
+            self.change_state(State.SEARCH, "cube dropped", now)
+        else:
+            # On the ground (e.g. during Read NFC): take off first, then search.
+            self.change_state(State.TAKEOFF, "cube dropped", now)
+
     # -- moving between states --------------------------------------------
 
     def follow_transition(self, event, now):
         next_state = self.transitions[self.state].get(event)
         if next_state is None:
-            # Not an error: the event just doesn't apply here. Logged so a
-            # missing arrow in TRANSITIONS is easy to spot.
             self.log(now, "event '" + event + "' has no transition from " + self.state.name)
             return
         self.change_state(next_state, event, now)
 
     def change_state(self, next_state, reason, now):
         self.log(now, self.state.name + " -> " + next_state.name + " (" + reason + ")")
+        self.previous_state = self.state
         self.state = next_state
+        self.state_entered_at = now
         self.state_history.append(next_state)
         self.last_waypoint_sent = None
         entry_action = getattr(self, "enter_" + next_state.name.lower(), None)
         if entry_action is not None:
             entry_action(now)
+
+    def is_retry(self):
+        """True if this entry is a retry (the state transitioned to itself)."""
+        return self.previous_state == self.state
+
+    def time_in_state(self, now):
+        return now - self.state_entered_at
 
     def log(self, now, message):
         """One log line per decision. Becomes the Appendix B mission log."""
@@ -221,26 +302,48 @@ class Hub:
     # -- state behaviors: enter_<state> runs once, tick_<state> every tick --
     # Each tick_ returns an event name (see TRANSITIONS) or None to stay put.
 
+    def tick_standby(self, now, pose):
+        if self.abort_requested or self.target_color is None:
+            return None
+        if REQUIRE_START_COMMAND and not self.start_requested:
+            return None
+        if not self.preflight_started:
+            self.modules.flight.prepare()
+            self.preflight_started = True
+        status = self.modules.flight.preflight_status()
+        if status == "READY":
+            self.mission_start_time = now
+            return "ready"
+        if status == "FAILED":
+            # SUGGESTED: arming can fail pre-arm checks. Stay on the ground,
+            # say so, and wait for a new start command.
+            self.log(now, "pre-flight failed (not armed); waiting for a new start command")
+            self.start_requested = False
+            self.preflight_started = False
+        return None
+
     def enter_takeoff(self, now):
-        self.modules.flight.takeoff(TAKEOFF_ALTITUDE)
+        self.modules.flight.takeoff(CRUISE_ALTITUDE)
 
     def tick_takeoff(self, now, pose):
-        if self.modules.flight.is_airborne():
-            return "airborne"
-        return None
+        if not self.modules.flight.has_arrived():  # reached takeoff altitude
+            return None
+        if self.cube_retrieved:
+            return "airborne_with_cube"
+        return "airborne_without_cube"
 
     def tick_search(self, now, pose):
         detections = self.modules.camera.get_detections(now)
         result = self.modules.search.update(pose, detections, now)
         for search_event in result.events:
-            self.log(now, "search: " + search_event.name
-                     + ("" if search_event.color is None else " " + str(search_event.color.value)))
+            color = "" if search_event.color is None else " " + str(search_event.color.value)
+            self.log(now, "search: " + search_event.name + color)
 
         if result.status == SearchStatus.TARGET_LOCATED:
             self.target_position = result.target_pos
-            return "target_located"
+            return "cube_found"
         if result.status == SearchStatus.COVERAGE_COMPLETE:
-            return "coverage_complete"
+            return "search_exhausted"
         if result.status == SearchStatus.HOLD:
             self.modules.flight.hold()
             self.last_waypoint_sent = None
@@ -248,57 +351,119 @@ class Hub:
         self.send_go_to(result.waypoint)
         return None
 
-    def enter_approach(self, now):
+    def enter_center_on_cube(self, now):
         x, y, z = self.target_position
-        self.send_go_to((x, y, z + PICKUP_ALTITUDE))
+        self.send_go_to((x, y, CENTERING_ALTITUDE))
 
-    def tick_approach(self, now, pose):
-        if self.modules.flight.has_arrived():
-            return "arrived"
-        return None
+    def tick_center_on_cube(self, now, pose):
+        if self.time_in_state(now) > CENTER_TIMEOUT:
+            return "cube_lost"
+        return self.center_on(self.target_color, pose, now, "centered")
+
+    def enter_land(self, now):
+        self.modules.flight.land()
+
+    def tick_land(self, now, pose):
+        if not self.modules.flight.has_landed():
+            return None
+        if self.heading_home:
+            return "landed_at_start"
+        return "landed_at_cube"
 
     def enter_pickup(self, now):
-        self.modules.flight.hold()
+        if not self.is_retry():
+            self.pickup_attempts = 0
+        self.pickup_attempts = self.pickup_attempts + 1
+        self.log(now, "pickup attempt " + str(self.pickup_attempts))
         self.modules.claw.send_close(now)
 
     def tick_pickup(self, now, pose):
         claw_state = self.modules.claw.get_state(now)
         if claw_state == "CLOSED":
-            return "claw_closed"
+            self.cube_retrieved = True
+            return "cube_retrieved"
         if claw_state == "FAULT":
-            return "claw_failed"
+            if self.pickup_attempts < PICKUP_MAX_ATTEMPTS:
+                self.modules.claw.send_open(now)
+                return "retry"
+            return "grab_failed"
         return None
 
+    def enter_read_nfc(self, now):
+        if not self.is_retry():
+            self.nfc_attempts = 0
+        self.nfc_attempts = self.nfc_attempts + 1
+        self.modules.nfc.start_read(now)
+
+    def tick_read_nfc(self, now, pose):
+        result = self.modules.nfc.get_result(now)
+        if result is None:
+            return None
+        if result == "FAILED":
+            retries_used = self.nfc_attempts - 1
+            if retries_used < NFC_MAX_RETRIES:
+                return "retry"
+            self.log(now, "NFC: no tag after " + str(NFC_MAX_RETRIES) + " retries; continuing")
+            return "nfc_done"
+        self.nfc_message = result
+        self.log(now, "NFC message: " + str(result))
+        return "nfc_done"
+
     def enter_return(self, now):
-        self.send_go_to((HOME_POSITION[0], HOME_POSITION[1], TAKEOFF_ALTITUDE))
+        self.heading_home = True
+        self.send_go_to((HOME_POSITION[0], HOME_POSITION[1], CRUISE_ALTITUDE))
 
     def tick_return(self, now, pose):
         if self.modules.flight.has_arrived():
             return "arrived"
         return None
 
-    def enter_land(self, now):
+    def enter_center_on_start(self, now):
+        self.send_go_to((HOME_POSITION[0], HOME_POSITION[1], CENTERING_ALTITUDE))
+
+    def tick_center_on_start(self, now, pose):
+        if self.time_in_state(now) > CENTER_TIMEOUT:
+            return "timeout"  # SUGGESTED: land anyway
+        return self.center_on("start", pose, now, "centered")
+
+    def enter_emergency_land(self, now):
         self.modules.flight.land()
 
-    def tick_land(self, now, pose):
+    def tick_emergency_land(self, now, pose):
         if self.modules.flight.has_landed():
             return "landed"
         return None
 
-    def enter_abort(self, now):
-        # PLACEHOLDER: land where we are. The team may prefer return-then-land.
-        self.modules.flight.land()
-
-    def tick_abort(self, now, pose):
-        return self.tick_land(now, pose)
+    def enter_finish(self, now):
+        if self.cube_retrieved:
+            self.log(now, "mission finished with the cube")
+        else:
+            self.log(now, "mission finished without the cube")
 
     # -- helpers ----------------------------------------------------------
 
-    def send_go_to(self, waypoint):
-        """Send go_to only when the waypoint changes, not every tick."""
-        if waypoint != self.last_waypoint_sent:
-            self.modules.flight.go_to(waypoint[0], waypoint[1], waypoint[2])
-            self.last_waypoint_sent = waypoint
+    def center_on(self, target, pose, now, done_event):
+        """Nudge the drone over target using the camera's offset.
+
+        Returns done_event once within CENTER_TOLERANCE and settled, else None.
+        """
+        offset = self.modules.camera.get_offset(target, now)
+        if offset is None:
+            return None  # not visible this tick; the state's timeout decides
+        dx, dy = offset
+        if math.hypot(dx, dy) <= CENTER_TOLERANCE and self.modules.flight.has_arrived():
+            return done_event
+        self.send_go_to((pose.x + dx, pose.y + dy, CENTERING_ALTITUDE))
+        return None
+
+    def send_go_to(self, waypoint, min_change=0.05):
+        """Send go_to only when the target really changes, not every tick."""
+        if self.last_waypoint_sent is not None:
+            moved = math.dist(waypoint, self.last_waypoint_sent)
+            if moved < min_change:
+                return
+        self.modules.flight.go_to(waypoint[0], waypoint[1], waypoint[2])
+        self.last_waypoint_sent = waypoint
 
 
 # ----------------------------------------------------------------------
@@ -307,10 +472,10 @@ class Hub:
 
 
 def run(hub, tick_hz=TICK_HZ, clock=time.monotonic, sleep=time.sleep):
-    """Tick the hub at a steady rate until the mission is DONE."""
+    """Tick the hub at a steady rate until the mission FINISHes."""
     period = 1.0 / tick_hz
     next_tick = clock()
-    while hub.state != State.DONE:
+    while hub.state != State.FINISH:
         hub.tick(clock())
         next_tick = next_tick + period
         delay = next_tick - clock()
