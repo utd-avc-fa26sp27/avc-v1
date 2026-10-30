@@ -4,9 +4,9 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from field_geometry import avoid_rects, field_dims, region_rect, start_zone_rect  # noqa: E402
-from intent import FT, FieldConfig, Intent  # noqa: E402
-from languageInstructions import parse  # noqa: E402
+from nlp.field_geometry import avoid_rects, field_dims, region_rect, start_zone_rect  # noqa: E402
+from nlp.intent import FT, FieldConfig, Intent  # noqa: E402
+from nlp.languageInstructions import parse  # noqa: E402
 
 CASES = [
     ("turn on", ("arm", {})),

@@ -17,7 +17,7 @@ field size or a judge who moves the start corner only changes the FieldConfig.
 
 from __future__ import annotations
 
-from intent import FT, FieldConfig, Intent
+from nlp.intent import FT, FieldConfig, Intent
 
 Rect = tuple[float, float, float, float]  # x0, y0, x1, y1 with x0 <= x1, y0 <= y1
 

@@ -10,9 +10,9 @@ import time
 
 from command_center.adapters.voice_adapter import VoiceAdapter
 from command_center.types import CubeColor
-from field_geometry import region_rect
-from intent import FT, FieldConfig
-from llm_intent import Interpretation
+from nlp.field_geometry import region_rect
+from nlp.intent import FT, FieldConfig
+from nlp.llm_intent import Interpretation
 
 NO_LLM = "http://127.0.0.1:9"   # nothing listens here: the regex fallback answers
 

@@ -1,4 +1,4 @@
-from field_geometry import field_dims, fmt_rect, start_zone_rect
+from nlp.field_geometry import field_dims, fmt_rect, start_zone_rect
 
 
 def run(args, ctx):
