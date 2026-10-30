@@ -64,6 +64,6 @@ except KeyboardInterrupt:
     pass
 finally:
     # End
-    zed.disable_posiEnable positional trackingtional_tracking()
+    zed.disable_positional_tracking()
     zed.close()
 
