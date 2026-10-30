@@ -310,3 +310,6 @@ __marimo__/
 *.Zone.Identifier
 *.Identifier
 *.mp4
+
+# Leader's Intent console log (nlp/languageInstructions.py)
+leader_log.jsonl

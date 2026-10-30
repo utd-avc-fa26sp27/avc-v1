@@ -1,4 +1,4 @@
-from field_geometry import avoid_rects, fmt_rect, region_rect
+from nlp.field_geometry import avoid_rects, fmt_rect, region_rect
 
 
 def run(args, ctx):

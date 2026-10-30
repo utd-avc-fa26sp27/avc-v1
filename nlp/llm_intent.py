@@ -23,8 +23,8 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import Optional
 
-from intent import FT, YD
-from languageInstructions import COLORS, _normalize, parse
+from nlp.intent import FT, YD
+from nlp.languageInstructions import COLORS, _normalize, parse
 
 DEFAULT_URL = "http://127.0.0.1:8081"
 TIMEOUT_S = 10.0

@@ -1,16 +1,16 @@
 """
-Text front-end for Leader's Intent.
+Text front-end for Leader's Intent: a console for trying sentences.
 
-Type a line and press Enter. Later, speech-to-text will feed the same handle().
-With --llm, a local llama.cpp server interprets the line (see llm_intent.py) and
-parse() below is the fallback. No GPS, no cloud: only localhost, MAVLink to the
-Cube Orange and the ESP32 radio. Every leader command is logged (Rules App. B).
+Type a line and press Enter to see how it is read and what the mission would
+do. Nothing is sent to the drone from here: on the drone, the hub gets these
+commands through command_center/adapters/voice_adapter.py. With --llm, a local
+llama.cpp server interprets the line (see llm_intent.py) and parse() below is
+the fallback. No cloud: only localhost. Every leader command is logged
+(Rules App. B).
 
-    python3 languageInstructions.py                          # dry-run, no hardware
-    python3 languageInstructions.py --start-corner NE --field 12.2x13.7   # meters
-    python3 languageInstructions.py --execute                # real Cube Orange (props off)
-    python3 languageInstructions.py --execute --bridge       # also open the ESP32 radio
-    python3 languageInstructions.py --llm                    # LLM at http://127.0.0.1:8081
+    python3 -m nlp.languageInstructions                          # regex parser only
+    python3 -m nlp.languageInstructions --start-corner NE --field 12.2x13.7   # meters
+    python3 -m nlp.languageInstructions --llm                    # LLM at http://127.0.0.1:8081
 """
 
 from __future__ import annotations
@@ -22,12 +22,8 @@ import time
 from dataclasses import dataclass
 from typing import Optional
 
-from commands import COMMANDS
-from intent import CORNERS, FT, YD, FieldConfig, Intent
-
-FC_PORT = "/dev/ttyACM0"
-FC_BAUD = 57600
-ESP32_PORT = "/dev/ttyUSB0"
+from nlp.commands import COMMANDS
+from nlp.intent import CORNERS, FT, YD, FieldConfig, Intent
 
 COLORS = ["blue", "red", "yellow", "black"]  # Rules §2.7; matches CubeColor
 
@@ -58,8 +54,6 @@ START_ZONE = re.compile(r"\bstart(?:ing)?\s*(?:zone|corner)?\b")
 
 @dataclass
 class Context:
-    master: object          # pymavlink connection, or None in dry-run
-    bridge: object          # v2v_bridge.V2VBridge, or None in dry-run
     intent: Intent
     field: FieldConfig
     llm_url: Optional[str] = None   # None = regex parser only
@@ -130,25 +124,6 @@ def parse(text: str) -> Optional[tuple[str, dict]]:
     return None
 
 
-def connect_fc(port: str, baud: int):
-    from pymavlink import mavutil
-
-    print(f"[FC] Connecting {port} @ {baud} ...")
-    master = mavutil.mavlink_connection(port, baud=baud)
-    master.wait_heartbeat()
-    print("[FC] Heartbeat OK.")
-    return master
-
-
-def connect_bridge(port: str):
-    import v2v_bridge
-
-    bridge = v2v_bridge.V2VBridge(port, name="Mission Brain")
-    bridge.connect()
-    bridge.send_message("NEW MISSION STARTING")
-    return bridge
-
-
 def log_leader(ctx: Context, entry: dict) -> None:
     """Appendix B: communication between leader and vehicles."""
     with open(ctx.log_path, "a") as f:
@@ -157,7 +132,7 @@ def log_leader(ctx: Context, entry: dict) -> None:
 
 def handle(line: str, ctx: Context) -> None:
     if ctx.llm_url:
-        from llm_intent import interpret, to_handler
+        from nlp.llm_intent import interpret, to_handler
 
         it = interpret(line, ctx.llm_url)
         log_leader(ctx, {"text": line, "source": it.source, "commands": it.commands,
@@ -179,9 +154,8 @@ def handle(line: str, ctx: Context) -> None:
 
 
 def repl(ctx: Context) -> None:
-    mode = "LIVE" if ctx.master is not None else "DRY-RUN"
     f = ctx.field
-    print(f"Leader's Intent ({mode}). Field {f.width_m:.2f}x{f.length_m:.2f} m, "
+    print(f"Leader's Intent. Field {f.width_m:.2f}x{f.length_m:.2f} m, "
           f"start corner {f.start_corner}. Type 'quit' to exit.")
     while True:
         try:
@@ -201,11 +175,6 @@ def _field_size(value: str) -> tuple[float, float]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Leader's Intent text commands.")
-    parser.add_argument("--execute", action="store_true", help="Talk to the Cube Orange.")
-    parser.add_argument("--bridge", action="store_true", help="Also open the ESP32 radio.")
-    parser.add_argument("--port", default=FC_PORT)
-    parser.add_argument("--baud", type=int, default=FC_BAUD)
-    parser.add_argument("--esp-port", default=ESP32_PORT)
     parser.add_argument("--field", type=_field_size, default=(13.716, 13.716),
                         help="Field size in meters, WIDTHxLENGTH (west-east x south-north).")
     parser.add_argument("--start-corner", choices=CORNERS, default="SW",
@@ -216,16 +185,7 @@ def main() -> None:
 
     field = FieldConfig(width_m=args.field[0], length_m=args.field[1],
                         start_corner=args.start_corner)
-    master = connect_fc(args.port, args.baud) if args.execute else None
-    bridge = connect_bridge(args.esp_port) if args.bridge else None
-    ctx = Context(master=master, bridge=bridge, intent=Intent(), field=field, llm_url=args.llm)
-    try:
-        repl(ctx)
-    finally:
-        if bridge is not None:
-            bridge.stop()
-        if master is not None:
-            master.close()
+    repl(Context(intent=Intent(), field=field, llm_url=args.llm))
 
 
 if __name__ == "__main__":

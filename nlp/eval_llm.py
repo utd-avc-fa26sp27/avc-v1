@@ -2,8 +2,8 @@
 Score Leader's Intent interpretation on the judges' sentences plus paraphrases.
 
     llama-server -hf Qwen/Qwen2.5-1.5B-Instruct-GGUF:Q4_K_M --port 8081 &
-    python3 eval_llm.py                      # LLM (with fallback) vs regex only
-    python3 eval_llm.py --url http://jetson.local:8081 -v
+    python3 -m nlp.eval_llm                  # LLM (with fallback) vs regex only
+    python3 -m nlp.eval_llm --url http://jetson.local:8081 -v
 
 Exact match on the whole command list. "regex" is the old parser alone; "llm" is
 interpret(), which falls back to regex when the model is ungrounded or down.
@@ -15,8 +15,8 @@ import argparse
 import json
 import statistics
 
-from llm_intent import DEFAULT_URL, from_regex, interpret
-from languageInstructions import parse
+from nlp.llm_intent import DEFAULT_URL, from_regex, interpret
+from nlp.languageInstructions import parse
 
 
 def R(color, region=None):

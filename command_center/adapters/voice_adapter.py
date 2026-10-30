@@ -7,7 +7,7 @@ Outside (what the hub calls, see Modules in hub.py):
         {"kind": "start"} / {"kind": "abort"}
         {"kind": "avoid", "zones": [(x0, y0, x1, y1), ...]}
 
-Inside (the NLP code at the repo root, used as-is):
+Inside (the NLP code in nlp/, used as-is):
     llm_intent.interpret(text): a local LLM (llama.cpp, no cloud) reads the
     leader's sentence; the regex parser in languageInstructions is the
     fallback. Returns commands like {"cmd": "retrieve", "color": "blue"}.
@@ -38,9 +38,9 @@ import queue
 import threading
 
 from command_center.types import CubeColor
-from field_geometry import avoid_rects
-from intent import FieldConfig, Intent
-from llm_intent import DEFAULT_URL, UNITS, interpret
+from nlp.field_geometry import avoid_rects
+from nlp.intent import FieldConfig, Intent
+from nlp.llm_intent import DEFAULT_URL, UNITS, interpret
 
 
 class VoiceAdapter:
