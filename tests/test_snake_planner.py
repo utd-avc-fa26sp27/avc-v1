@@ -1097,10 +1097,18 @@ def test_zone_set_before_takeoff_needs_no_rejoin():
     assert not planner.needs_safe_rejoin
 
 
+# ----------------------------------------------------------------------
+# forget_cube: the hub calls it when a carried cube is dropped
+# ----------------------------------------------------------------------
+
+
 def test_forget_cube_means_it_must_be_found_again():
     planner = make_planner()
     planner.set_target(CubeColor.RED)
-    feed_sightings(planner, [[sighting(CubeColor.RED, 5.0, 5.0, 0.0)]] * 3)
+    red = sighting(CubeColor.RED, 5.0, 5.0, 0.0)
+    located = feed_sightings(planner, [[red], [red], [red]])
+    assert located.status == SearchStatus.TARGET_LOCATED
+
     planner.forget_cube(CubeColor.RED)
     result = planner.update(good_pose(MARGIN, MARGIN, 1.0), [], 1.0)
     assert result.status == SearchStatus.SEARCHING
