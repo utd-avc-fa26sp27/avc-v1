@@ -50,7 +50,7 @@ About 10 times a second, the hub:
 | `FSM_Draft_2.png` | Isaac's diagram |
 | `adapters/` | Plugs between the hub and each teammate's real code (see `adapters/README.md`) |
 | `../tests/test_hub.py` | Flies whole pretend missions and checks the hub behaves |
-| `../demo/claw_mission_demo.py` | A pretend mission that drives the **real claw** (Option A demo) |
+| `../demo/claw_mission_demo.py` | A pretend mission that drives the **real claw** (demo) |
 
 ## Changing the mission
 
