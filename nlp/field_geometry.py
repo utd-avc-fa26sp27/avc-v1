@@ -93,18 +93,3 @@ def avoid_rects(intent: Intent, cfg: FieldConfig) -> list[Rect]:
 def start_zone_rect(cfg: FieldConfig) -> Rect:
     s = min(cfg.start_zone_m, *field_dims(cfg))
     return (0, 0, s, s)
-
-
-def in_rect(x: float, y: float, rect: Rect) -> bool:
-    x0, y0, x1, y1 = rect
-    return x0 <= x <= x1 and y0 <= y <= y1
-
-
-def inside_bounds(x: float, y: float, cfg: FieldConfig) -> bool:
-    m = cfg.margin_m
-    fw, fl = field_dims(cfg)
-    return in_rect(x, y, (m, m, fw - m, fl - m))
-
-
-def fmt_rect(rect: Rect) -> str:
-    return "(" + ", ".join(f"{v:.2f}" for v in rect) + ") m"

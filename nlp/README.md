@@ -40,11 +40,9 @@ Colors: blue, red, yellow, black (Rules §2.7). Regions: halves (N/S/E/W), quart
 | File | What it is |
 |---|---|
 | `llm_intent.py` | The LLM step: prompt, output schema, grounding check, fallback |
-| `languageInstructions.py` | Regex parser, plus a console for trying sentences |
+| `languageInstructions.py` | Regex parser, plus a console that prints the hub commands a sentence would produce |
 | `field_geometry.py` | Compass regions → field-frame rectangles (Search contract Q5) |
-| `intent.py` | Field settings and the mission's current intent |
-| `commands/` | What each command does in the console |
-| `eval_llm.py` | Scores the LLM on the judges' sentences and paraphrases |
+| `intent.py` | Field settings and the keep-out regions said so far |
 | `../command_center/adapters/voice_adapter.py` | Plugs all of this into the hub's voice slot |
 | `../tests/test_parse.py`, `../tests/test_voice_adapter.py` | Tests (no LLM needed) |
 
@@ -57,9 +55,8 @@ llama-server -hf ggml-org/gemma-3-4b-it-GGUF:Q4_K_M --no-mmproj --port 8081   # 
 ```
 
 ```bash
-python -m nlp.languageInstructions --llm                 # type sentences, see how they're read
+python -m nlp.languageInstructions --llm                 # type sentences, see the hub commands
 python -m nlp.languageInstructions --start-corner NE     # regex parser only, start zone in the NE corner
-python -m nlp.eval_llm -v                                # score the model on the test sentences
 python -m pytest tests/test_parse.py tests/test_voice_adapter.py -v
 ```
 
