@@ -113,7 +113,7 @@ class SnakePlanner:
         self.min_y = margin
         self.max_y = field_length - margin
 
-        # Command center inputs.
+        # Mission inputs.
         self.target_color = None
         self.avoid_zones = []            # list of (x_low, y_low, x_high, y_high)
 
@@ -165,6 +165,18 @@ class SnakePlanner:
         # (Before the search starts, the takeoff hop is the hub's job.)
         if self.search_start_time is not None:
             self.needs_safe_rejoin = True
+
+    def forget_cube(self, color):
+        """Forget where a cube of this color was confirmed.
+
+        Called by the hub when a cube it was carrying is dropped: the old
+        position is no longer true, so the cube must be found again.
+        """
+        if color in self.confirmed_cubes:
+            del self.confirmed_cubes[color]
+        self.sighting_streaks[color] = []
+        if self.located_reported_for == color:
+            self.located_reported_for = None
 
     def update(self, pose, detections, now):
         """Called every cycle (~10 Hz). Returns a SearchResult."""
