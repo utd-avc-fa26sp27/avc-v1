@@ -1,0 +1,364 @@
+"""Tests for command_center/hub.py: whole missions flown on fakes.
+
+Follows Isaac's FSM draft 2. The real Search module is used; everything
+else is a fake from fakes.py. Run from the repo root:  python -m pytest -v
+"""
+
+import pytest
+
+from command_center.fakes import FakeCamera, FakeClaw, FakeFlight, FakePayload, FakeVoice
+from command_center.hub import (
+    MISSION_TIME_LIMIT,
+    NFC_MAX_RETRIES,
+    PICKUP_MAX_ATTEMPTS,
+    TRANSITIONS,
+    Hub,
+    Modules,
+    State,
+    check_transitions,
+)
+from command_center.types import CubeColor
+from search.snake_planner import SnakePlanner
+
+FIELD_SIZE = 13.716
+TICK = 0.1
+HOME = (0.5, 0.5)
+
+YELLOW_CUBE = (CubeColor.YELLOW, 9.5, 7.0)
+TARGET_YELLOW = (0.0, {"kind": "target", "color": CubeColor.YELLOW})
+START = (0.0, {"kind": "start"})
+
+# The whole happy path, per draft 2.
+SUCCESSFUL_MISSION = [
+    State.STANDBY, State.TAKEOFF, State.SEARCH, State.CENTER_ON_CUBE, State.LAND,
+    State.PICKUP, State.READ_NFC, State.TAKEOFF, State.RETURN, State.CENTER_ON_START,
+    State.LAND, State.FINISH,
+]
+
+
+class SearchSpy:
+    """Wraps the real planner and records which hub state each update ran in."""
+
+    def __init__(self, planner):
+        self.planner = planner
+        self.hub = None
+        self.states_during_update = []
+        self.forgotten = []
+
+    def set_target(self, color):
+        self.planner.set_target(color)
+
+    def set_avoid(self, zones):
+        self.planner.set_avoid(zones)
+
+    def forget_cube(self, color):
+        self.forgotten.append(color)
+        self.planner.forget_cube(color)
+
+    def update(self, pose, detections, now):
+        self.states_during_update.append(self.hub.state)
+        return self.planner.update(pose, detections, now)
+
+
+class Mission:
+    """A hub wired to fakes plus the real Search, with handy accessors."""
+
+    def __init__(self, script=(TARGET_YELLOW, START), cubes=(YELLOW_CUBE,), flight=None,
+                 claw=None, payload=None):
+        self.flight = flight if flight is not None else FakeFlight()
+        self.claw = claw if claw is not None else FakeClaw()
+        self.payload = payload if payload is not None else FakePayload()
+        self.search = SearchSpy(SnakePlanner(FIELD_SIZE, FIELD_SIZE, 1.3, 2.0, 1.0))
+        modules = Modules(
+            search=self.search,
+            pose_source=self.flight,
+            camera=FakeCamera(self.flight, cubes, home=HOME),
+            voice=FakeVoice(script),
+            flight=self.flight,
+            claw=self.claw,
+            payload=self.payload,
+        )
+        self.log_lines = []
+        self.hub = Hub(modules, log=self.log_lines.append)
+        self.search.hub = self.hub
+        self.now = 0.0
+
+    def tick(self):
+        self.hub.tick(self.now)
+        self.now = round(self.now + TICK, 6)
+
+    def run_until(self, state, max_seconds=900.0):
+        while self.hub.state != state:
+            self.tick()
+            if self.now > max_seconds:
+                raise AssertionError("never reached " + state.name + "; stuck in "
+                                     + self.hub.state.name)
+
+    def run_to_finish(self, max_seconds=900.0):
+        self.run_until(State.FINISH, max_seconds)
+
+    def history(self):
+        return self.hub.state_history
+
+    def log(self):
+        return "\n".join(self.log_lines)
+
+    def count(self, state):
+        total = 0
+        for visited in self.history():
+            if visited == state:
+                total = total + 1
+        return total
+
+
+# ----------------------------------------------------------------------
+# Whole missions (draft 2)
+# ----------------------------------------------------------------------
+
+
+def test_full_mission_follows_draft_2():
+    mission = Mission()
+    mission.run_to_finish()
+    assert mission.history() == SUCCESSFUL_MISSION
+    assert mission.hub.cube_retrieved
+    assert mission.flight.has_landed()
+    assert abs(mission.flight.x - HOME[0]) < 0.2 and abs(mission.flight.y - HOME[1]) < 0.2
+    assert "NFC message: DELIVER TO START" in mission.log()
+
+
+def test_takeoff_and_land_each_route_two_ways_using_the_retrieved_flag():
+    mission = Mission()
+    mission.run_to_finish()
+    log = mission.log()
+    assert "TAKEOFF -> SEARCH (airborne_without_cube)" in log
+    assert "TAKEOFF -> RETURN (airborne_with_cube)" in log
+    assert "LAND -> PICKUP (landed_at_cube)" in log
+    assert "LAND -> FINISH (landed_at_start)" in log
+
+
+def test_no_cube_found_searches_then_goes_home():
+    mission = Mission(cubes=())
+    mission.run_to_finish()
+    assert State.CENTER_ON_CUBE not in mission.history()
+    assert mission.history()[-5:] == [
+        State.SEARCH, State.RETURN, State.CENTER_ON_START, State.LAND, State.FINISH,
+    ]
+    assert "finished without the cube" in mission.log()
+
+
+def test_search_only_runs_in_search_state():
+    mission = Mission()
+    mission.run_to_finish()
+    assert len(mission.search.states_during_update) > 0
+    for state in mission.search.states_during_update:
+        assert state == State.SEARCH
+
+
+def test_go_to_is_not_resent_every_tick():
+    mission = Mission(cubes=())
+    mission.run_to_finish()
+    go_to_count = 0
+    for command in mission.flight.commands_received:
+        if command[0] == "go_to":
+            go_to_count = go_to_count + 1
+    assert go_to_count < 60  # ~ one per waypoint, not one per tick
+
+
+# ----------------------------------------------------------------------
+# Standby: what it takes to launch
+# ----------------------------------------------------------------------
+
+
+def test_color_alone_does_not_launch():
+    mission = Mission(script=[TARGET_YELLOW])
+    for step in range(50):
+        mission.tick()
+    assert mission.hub.state == State.STANDBY
+    assert mission.flight.commands_received == []
+
+
+def test_start_without_color_does_not_launch():
+    mission = Mission(script=[START])
+    for step in range(50):
+        mission.tick()
+    assert mission.hub.state == State.STANDBY
+
+
+def test_failed_arming_stays_on_the_ground_and_says_so():
+    mission = Mission(flight=FakeFlight(arm_fails=True))
+    for step in range(50):
+        mission.tick()
+    assert mission.hub.state == State.STANDBY
+    assert ("takeoff", 1.3) not in mission.flight.commands_received
+    assert "pre-flight failed" in mission.log()
+
+
+def test_abort_before_launch_prevents_takeoff():
+    mission = Mission(script=[(0.0, {"kind": "abort"}), TARGET_YELLOW, (1.0, {"kind": "start"})])
+    for step in range(50):
+        mission.tick()
+    assert mission.hub.state == State.STANDBY
+
+
+# ----------------------------------------------------------------------
+# Retries (self-transitions) and their limits
+# ----------------------------------------------------------------------
+
+
+def test_pickup_retries_then_succeeds():
+    mission = Mission(claw=FakeClaw(failed_closes=1))
+    mission.run_to_finish()
+    assert mission.count(State.PICKUP) == 2
+    assert "PICKUP -> PICKUP (retry)" in mission.log()
+    assert mission.hub.cube_retrieved
+
+
+def test_pickup_gives_up_after_max_attempts_and_searches_again():
+    mission = Mission(claw=FakeClaw(failed_closes=PICKUP_MAX_ATTEMPTS))
+    mission.run_until(State.SEARCH)          # first search
+    mission.run_until(State.PICKUP)
+    mission.run_until(State.TAKEOFF)         # gave up
+    assert mission.claw.close_attempts == PICKUP_MAX_ATTEMPTS
+    assert "PICKUP -> TAKEOFF (grab_failed)" in mission.log()
+    mission.run_until(State.SEARCH)          # not retrieved, so back to Search
+    mission.run_to_finish()                  # 4th close works; Search remembered the cube
+    assert mission.hub.cube_retrieved
+
+
+def test_decoded_message_is_sent_to_the_ground_station():
+    mission = Mission(payload=FakePayload(message="CUBE 7"))
+    mission.run_to_finish()
+    assert mission.payload.reported == ["CUBE 7"]
+
+
+def test_claw_is_opened_during_preflight():
+    mission = Mission()
+    mission.run_until(State.TAKEOFF)
+    assert mission.claw.state in ("OPEN", "MOVING")
+    assert mission.claw.moving_to == "OPEN"
+
+
+def test_nfc_retries_then_reads():
+    mission = Mission(payload=FakePayload(failed_reads=2))
+    mission.run_to_finish()
+    assert mission.count(State.READ_NFC) == 3
+    assert "NFC message" in mission.log()
+
+
+def test_nfc_continues_after_three_retries():
+    mission = Mission(payload=FakePayload(failed_reads=10))
+    mission.run_to_finish()
+    assert mission.payload.attempts == 1 + NFC_MAX_RETRIES
+    assert mission.payload.reported == []  # nothing decoded, nothing sent
+    assert "no tag after" in mission.log()
+    assert mission.history()[-1] == State.FINISH  # still flies home
+
+
+# ----------------------------------------------------------------------
+# From many states: emergency and dropped cube
+# ----------------------------------------------------------------------
+
+
+def test_abort_mid_search_lands_on_the_same_tick():
+    mission = Mission(cubes=(), script=[TARGET_YELLOW, START, (20.0, {"kind": "abort"})])
+    while mission.now < 20.0:
+        mission.tick()
+    assert mission.hub.state == State.SEARCH
+    mission.tick()                            # the abort arrives on this tick...
+    assert mission.hub.state == State.EMERGENCY_LAND   # ...and acts on it
+    assert mission.flight.commands_received[-1] == ("land",)
+    mission.run_to_finish()
+    assert mission.history()[-2:] == [State.EMERGENCY_LAND, State.FINISH]
+
+
+def test_time_limit_triggers_emergency_land():
+    mission = Mission(cubes=(), flight=FakeFlight(speed=0.2))  # too slow to finish
+    mission.run_to_finish(max_seconds=MISSION_TIME_LIMIT + 120)
+    assert State.EMERGENCY_LAND in mission.history()
+    assert "mission time limit reached" in mission.log()
+
+
+def test_dropped_cube_on_the_way_home_goes_back_to_search():
+    mission = Mission()
+    mission.run_until(State.RETURN)
+    mission.claw.drop_at = mission.now + 1.0     # it falls out a second later
+    mission.run_until(State.SEARCH)
+    assert "RETURN -> SEARCH (cube dropped)" in mission.log()
+    assert not mission.hub.cube_retrieved
+    assert mission.search.forgotten == [CubeColor.YELLOW]  # old spot is no longer true
+
+
+def test_dropped_cube_on_the_ground_takes_off_before_searching():
+    mission = Mission()
+    mission.run_until(State.READ_NFC)
+    mission.claw.drop_at = mission.now
+    mission.tick()
+    assert mission.hub.state == State.TAKEOFF
+    assert "READ_NFC -> TAKEOFF (cube dropped)" in mission.log()
+
+
+# ----------------------------------------------------------------------
+# Voice commands reach Search
+# ----------------------------------------------------------------------
+
+
+def test_avoid_command_mid_mission_reaches_search():
+    zone = (5.0, 4.0, 8.0, 6.0)
+    mission = Mission(script=[TARGET_YELLOW, START, (10.0, {"kind": "avoid", "zones": [zone]})])
+    while mission.now <= 10.5:
+        mission.tick()
+    assert mission.search.planner.avoid_zones == [zone]
+
+
+def test_target_command_reaches_search():
+    mission = Mission(script=[(0.0, {"kind": "target", "color": CubeColor.RED})])
+    mission.tick()
+    assert mission.search.planner.target_color == CubeColor.RED
+
+
+# ----------------------------------------------------------------------
+# The transition table: easy to change, hard to break
+# ----------------------------------------------------------------------
+
+
+def copy_of_transitions():
+    copied = {}
+    for state in TRANSITIONS:
+        copied[state] = dict(TRANSITIONS[state])
+    return copied
+
+
+def test_shipped_transitions_are_valid():
+    check_transitions(TRANSITIONS)
+
+
+def test_transition_to_a_misspelled_state_is_caught():
+    broken = copy_of_transitions()
+    broken[State.SEARCH]["cube_found"] = "CENTER_ON_CUEB"  # typo: a string, not a State
+    with pytest.raises(ValueError):
+        check_transitions(broken)
+
+
+def test_missing_state_row_is_caught():
+    broken = copy_of_transitions()
+    del broken[State.READ_NFC]
+    with pytest.raises(ValueError):
+        check_transitions(broken)
+
+
+def test_changed_transition_changes_the_mission():
+    """Example future decision: skip the NFC read entirely. One table edit."""
+    changed = copy_of_transitions()
+    changed[State.PICKUP]["cube_retrieved"] = State.TAKEOFF
+    mission = Mission()
+    mission.hub.transitions = changed
+    mission.run_to_finish()
+    assert State.READ_NFC not in mission.history()
+    assert mission.history()[-1] == State.FINISH
+
+
+def test_event_with_no_transition_is_logged_not_fatal():
+    mission = Mission(script=[])
+    mission.hub.follow_transition("made_up_event", 0.0)
+    assert mission.hub.state == State.STANDBY
+    assert "has no transition" in mission.log()
