@@ -1,12 +1,9 @@
 """
-Text front-end for Leader's Intent: a console for trying sentences.
+Regex parser for Leader's Intent, plus a console for trying sentences.
 
-Type a line and press Enter to see how it is read and what the mission would
-do. Nothing is sent to the drone from here: on the drone, the hub gets these
-commands through command_center/adapters/voice_adapter.py. With --llm, a local
-llama.cpp server interprets the line (see llm_intent.py) and parse() below is
-the fallback. No cloud: only localhost. Every leader command is logged
-(Rules App. B).
+parse() is the fallback behind the LLM (llm_intent.py). The console sends each
+typed line through the same voice adapter the hub uses and prints the hub
+commands it would receive. Nothing reaches the drone from here.
 
     python3 -m nlp.languageInstructions                          # regex parser only
     python3 -m nlp.languageInstructions --start-corner NE --field 12.2x13.7   # meters
@@ -16,14 +13,10 @@ the fallback. No cloud: only localhost. Every leader command is logged
 from __future__ import annotations
 
 import argparse
-import json
 import re
-import time
-from dataclasses import dataclass
 from typing import Optional
 
-from nlp.commands import COMMANDS
-from nlp.intent import CORNERS, FT, YD, FieldConfig, Intent
+from nlp.intent import CORNERS, FT, YD, FieldConfig
 
 COLORS = ["blue", "red", "yellow", "black"]  # Rules §2.7; matches CubeColor
 
@@ -50,14 +43,6 @@ FIELD_SIZE = re.compile(r"\bfield\b.*?(\d+(?:\.\d+)?)\s*(?:by|x)\s*(\d+(?:\.\d+)
 UNITS = {"m": 1.0, "meter": 1.0, "meters": 1.0, "metre": 1.0, "metres": 1.0,
          "yd": YD, "yard": YD, "yards": YD}
 START_ZONE = re.compile(r"\bstart(?:ing)?\s*(?:zone|corner)?\b")
-
-
-@dataclass
-class Context:
-    intent: Intent
-    field: FieldConfig
-    llm_url: Optional[str] = None   # None = regex parser only
-    log_path: str = "leader_log.jsonl"
 
 
 def _normalize(text: str) -> str:
@@ -124,48 +109,12 @@ def parse(text: str) -> Optional[tuple[str, dict]]:
     return None
 
 
-def log_leader(ctx: Context, entry: dict) -> None:
-    """Appendix B: communication between leader and vehicles."""
-    with open(ctx.log_path, "a") as f:
-        f.write(json.dumps({"t": time.time(), **entry}) + "\n")
+def regex_only(text: str):
+    """Interpret with parse() alone, in the same form as llm_intent.interpret()."""
+    from nlp.llm_intent import Interpretation, from_regex
 
-
-def handle(line: str, ctx: Context) -> None:
-    if ctx.llm_url:
-        from nlp.llm_intent import interpret, to_handler
-
-        it = interpret(line, ctx.llm_url)
-        log_leader(ctx, {"text": line, "source": it.source, "commands": it.commands,
-                         "latency_s": round(it.latency_s, 3), "notes": it.notes})
-        for n in it.notes:
-            print(f"[llm] {n}")
-        actions = [to_handler(c) for c in it.commands]
-    else:
-        result = parse(line)
-        log_leader(ctx, {"text": line, "source": "regex", "commands": [result] if result else []})
-        actions = [result] if result else []
-
-    if not actions:
-        print("[?] Not understood. Current mission unchanged.")
-        return
-    for name, args in actions:
-        print(f"[intent] {name} {args}")
-        COMMANDS[name](args, ctx)
-
-
-def repl(ctx: Context) -> None:
-    f = ctx.field
-    print(f"Leader's Intent. Field {f.width_m:.2f}x{f.length_m:.2f} m, "
-          f"start corner {f.start_corner}. Type 'quit' to exit.")
-    while True:
-        try:
-            line = input("> ")
-        except (EOFError, KeyboardInterrupt):
-            print()
-            break
-        if line.strip().lower() in {"quit", "exit", "q"}:
-            break
-        handle(line, ctx)
+    commands = from_regex(parse(text))
+    return Interpretation(text, commands, "regex" if commands else "none")
 
 
 def _field_size(value: str) -> tuple[float, float]:
@@ -174,7 +123,9 @@ def _field_size(value: str) -> tuple[float, float]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Leader's Intent text commands.")
+    from command_center.adapters.voice_adapter import VoiceAdapter
+
+    parser = argparse.ArgumentParser(description="Try Leader's Intent sentences.")
     parser.add_argument("--field", type=_field_size, default=(13.716, 13.716),
                         help="Field size in meters, WIDTHxLENGTH (west-east x south-north).")
     parser.add_argument("--start-corner", choices=CORNERS, default="SW",
@@ -185,7 +136,22 @@ def main() -> None:
 
     field = FieldConfig(width_m=args.field[0], length_m=args.field[1],
                         start_corner=args.start_corner)
-    repl(Context(intent=Intent(), field=field, llm_url=args.llm))
+    voice = VoiceAdapter(field=field, interpreter=None if args.llm else regex_only,
+                         llm_url=args.llm, background=False)
+    print(f"Leader's Intent. Field {field.width_m:.2f}x{field.length_m:.2f} m, "
+          f"start corner {field.start_corner}. Type 'quit' to exit.")
+    while True:
+        try:
+            line = input("> ")
+        except (EOFError, KeyboardInterrupt):
+            print()
+            break
+        if line.strip().lower() in {"quit", "exit", "q"}:
+            break
+        voice.hear(line)
+        voice.understand_waiting()
+        for command in voice.get_commands(0.0):
+            print("[hub]", command)
 
 
 if __name__ == "__main__":

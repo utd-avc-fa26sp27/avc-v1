@@ -155,7 +155,7 @@ def _grounded(cmd: dict, p: str) -> Optional[str]:
     return None
 
 
-# ---- conversion to/from the regex parser's (name, args) form ------------------
+# ---- conversion from the regex parser's (name, args) form ------------------
 
 def from_regex(result: Optional[tuple[str, dict]]) -> list[dict]:
     if result is None:
@@ -170,18 +170,6 @@ def from_regex(result: Optional[tuple[str, dict]]) -> list[dict]:
         if cmd.get(key):
             cmd[key] = cmd[key].removesuffix("_half")
     return [cmd]
-
-
-def to_handler(cmd: dict) -> tuple[str, dict]:
-    """(name, args) for commands.COMMANDS."""
-    name = cmd["cmd"]
-    args = {k: v for k, v in cmd.items() if k != "cmd"}
-    if name == "set_start_corner":
-        return "set_field", {"start_corner": args["corner"]}
-    if name == "set_field_size":
-        k = UNITS[args["unit"]]
-        return "set_field", {"width_m": args["width"] * k, "length_m": args["length"] * k}
-    return name, args
 
 
 # ---- LLM call ------------------------------------------------------------------
