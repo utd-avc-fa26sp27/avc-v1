@@ -226,10 +226,11 @@ class FakeClaw:
         return self.holding
 
 
-class FakeNfc:
-    """An NFC reader that takes read_time per attempt.
+class FakePayload:
+    """The RFID/NFC reader (Payload). Each read attempt takes read_time.
 
     failed_reads: how many attempts find no tag before one succeeds.
+    reported:     every message sent to the ground station, for tests.
     """
 
     def __init__(self, message="DELIVER TO START", read_time=0.5, failed_reads=0):
@@ -238,6 +239,10 @@ class FakeNfc:
         self.failed_reads_left = failed_reads
         self.started_at = None
         self.attempts = 0
+        self.reported = []
+
+    def report_message(self, message):
+        self.reported.append(message)
 
     def start_read(self, now):
         self.attempts = self.attempts + 1

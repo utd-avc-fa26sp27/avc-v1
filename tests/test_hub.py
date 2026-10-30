@@ -6,7 +6,7 @@ else is a fake from fakes.py. Run from the repo root:  python -m pytest -v
 
 import pytest
 
-from command_center.fakes import FakeCamera, FakeClaw, FakeFlight, FakeNfc, FakeVoice
+from command_center.fakes import FakeCamera, FakeClaw, FakeFlight, FakePayload, FakeVoice
 from command_center.hub import (
     MISSION_TIME_LIMIT,
     NFC_MAX_RETRIES,
@@ -64,10 +64,10 @@ class Mission:
     """A hub wired to fakes plus the real Search, with handy accessors."""
 
     def __init__(self, script=(TARGET_YELLOW, START), cubes=(YELLOW_CUBE,), flight=None,
-                 claw=None, nfc=None):
+                 claw=None, payload=None):
         self.flight = flight if flight is not None else FakeFlight()
         self.claw = claw if claw is not None else FakeClaw()
-        self.nfc = nfc if nfc is not None else FakeNfc()
+        self.payload = payload if payload is not None else FakePayload()
         self.search = SearchSpy(SnakePlanner(FIELD_SIZE, FIELD_SIZE, 1.3, 2.0, 1.0))
         modules = Modules(
             search=self.search,
@@ -76,7 +76,7 @@ class Mission:
             voice=FakeVoice(script),
             flight=self.flight,
             claw=self.claw,
-            nfc=self.nfc,
+            payload=self.payload,
         )
         self.log_lines = []
         self.hub = Hub(modules, log=self.log_lines.append)
@@ -225,17 +225,31 @@ def test_pickup_gives_up_after_max_attempts_and_searches_again():
     assert mission.hub.cube_retrieved
 
 
+def test_decoded_message_is_sent_to_the_ground_station():
+    mission = Mission(payload=FakePayload(message="CUBE 7"))
+    mission.run_to_finish()
+    assert mission.payload.reported == ["CUBE 7"]
+
+
+def test_claw_is_opened_during_preflight():
+    mission = Mission()
+    mission.run_until(State.TAKEOFF)
+    assert mission.claw.state in ("OPEN", "MOVING")
+    assert mission.claw.moving_to == "OPEN"
+
+
 def test_nfc_retries_then_reads():
-    mission = Mission(nfc=FakeNfc(failed_reads=2))
+    mission = Mission(payload=FakePayload(failed_reads=2))
     mission.run_to_finish()
     assert mission.count(State.READ_NFC) == 3
     assert "NFC message" in mission.log()
 
 
 def test_nfc_continues_after_three_retries():
-    mission = Mission(nfc=FakeNfc(failed_reads=10))
+    mission = Mission(payload=FakePayload(failed_reads=10))
     mission.run_to_finish()
-    assert mission.nfc.attempts == 1 + NFC_MAX_RETRIES
+    assert mission.payload.attempts == 1 + NFC_MAX_RETRIES
+    assert mission.payload.reported == []  # nothing decoded, nothing sent
     assert "no tag after" in mission.log()
     assert mission.history()[-1] == State.FINISH  # still flies home
 

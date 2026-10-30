@@ -151,19 +151,22 @@ class Modules:
                   get_state(now) -> "OPEN" | "CLOSED" | "MOVING" | "FAULT"
                   has_cube(now) -> True / False   PLACEHOLDER: what really
                     detects a dropped cube is TBD (draft 2 question)
-      nfc         start_read(now)
+      payload     The RFID/NFC reader (Isaac's "Payload" section; Sriram).
+                  start_read(now)
                   get_result(now) -> None (still reading) | message text |
                     "FAILED"
+                  report_message(message)  send the decoded message to the
+                    ground station (requirement); returns right away
     """
 
-    def __init__(self, search, pose_source, camera, voice, flight, claw, nfc):
+    def __init__(self, search, pose_source, camera, voice, flight, claw, payload):
         self.search = search
         self.pose_source = pose_source
         self.camera = camera
         self.voice = voice
         self.flight = flight
         self.claw = claw
-        self.nfc = nfc
+        self.payload = payload
 
 
 # ----------------------------------------------------------------------
@@ -309,6 +312,7 @@ class Hub:
             return None
         if not self.preflight_started:
             self.modules.flight.prepare()
+            self.modules.claw.send_open(now)  # start every mission with the claw open
             self.preflight_started = True
         status = self.modules.flight.preflight_status()
         if status == "READY":
@@ -393,10 +397,10 @@ class Hub:
         if not self.is_retry():
             self.nfc_attempts = 0
         self.nfc_attempts = self.nfc_attempts + 1
-        self.modules.nfc.start_read(now)
+        self.modules.payload.start_read(now)
 
     def tick_read_nfc(self, now, pose):
-        result = self.modules.nfc.get_result(now)
+        result = self.modules.payload.get_result(now)
         if result is None:
             return None
         if result == "FAILED":
@@ -407,6 +411,7 @@ class Hub:
             return "nfc_done"
         self.nfc_message = result
         self.log(now, "NFC message: " + str(result))
+        self.modules.payload.report_message(result)  # requirement: to the ground station
         return "nfc_done"
 
     def enter_return(self, now):
@@ -471,12 +476,18 @@ class Hub:
 # ----------------------------------------------------------------------
 
 
-def run(hub, tick_hz=TICK_HZ, clock=time.monotonic, sleep=time.sleep):
-    """Tick the hub at a steady rate until the mission FINISHes."""
+def run(hub, tick_hz=TICK_HZ, clock=time.monotonic, sleep=time.sleep, on_tick=None):
+    """Tick the hub at a steady rate until the mission FINISHes.
+
+    on_tick(hub, now), if given, runs after every tick (e.g. a live display).
+    """
     period = 1.0 / tick_hz
     next_tick = clock()
     while hub.state != State.FINISH:
-        hub.tick(clock())
+        now = clock()
+        hub.tick(now)
+        if on_tick is not None:
+            on_tick(hub, now)
         next_tick = next_tick + period
         delay = next_tick - clock()
         if delay > 0:

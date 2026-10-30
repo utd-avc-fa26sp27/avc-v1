@@ -48,7 +48,9 @@ About 10 times a second, the hub:
 | `fakes.py` | Pretend versions of the other modules, so the hub runs on a laptop today |
 | `types.py` | Shared data shapes (position, camera sighting, search result) |
 | `FSM_Draft_2.png` | Isaac's diagram |
+| `adapters/` | Plugs between the hub and each teammate's real code (see `adapters/README.md`) |
 | `../tests/test_hub.py` | Flies whole pretend missions and checks the hub behaves |
+| `../demo/claw_mission_demo.py` | A pretend mission that drives the **real claw** (Option A demo) |
 
 ## Changing the mission
 
@@ -93,14 +95,24 @@ Each module plugs into a "slot." Today only Search is real; the rest are fakes. 
 | Camera | Naomi | `get_detections(now)`: cubes seen, field coordinates, with capture time<br>`get_offset(target, now)`: how far the drone is from a cube (by color) or the start marker, or nothing if not in view |
 | Voice | Ani | `get_commands(now)`: e.g. `{"kind": "target", "color": "yellow"}`, `{"kind": "start"}`, `{"kind": "avoid", "zones": [...]}`, `{"kind": "abort"}` |
 | Flight | Hudson (`movement/movement.py`) | `prepare()` (connect, guided mode, arm), `preflight_status()`<br>`takeoff`, `go_to`, `hold`, `land`<br>`is_airborne()` (off the ground), `has_arrived()` (reached the last target or takeoff height), `has_landed()` |
-| Claw | Hudson / Sriram | `send_open`, `send_close`; `get_state` → `OPEN`, `CLOSED`, `MOVING`, or `FAULT`; `has_cube` |
-| NFC | TBD | `start_read`; `get_result` → nothing yet, the message, or `FAILED` |
+| Claw | Hudson / Sriram | `send_open`, `send_close`; `get_state` → `OPEN`, `CLOSED`, `MOVING`, or `FAULT`; `has_cube`. **Real today, via `adapters/claw_adapter.py`.** |
+| Payload (RFID/NFC reader) | Sriram | `start_read`; `get_result` → nothing yet, the message, or `FAILED`; `report_message` (send the decoded message to the ground station) |
 
 **Rules for every module:**
 - **Calls return right away.** "Go to (5, 3)" starts the move; the hub checks "arrived?" on later cycles. A call that waits would freeze the hub, including the emergency check.
 - **Positions are in field coordinates** (meters from the start-zone corner). Flight converts to the autopilot's own coordinates (MAVLink NED) inside itself.
 
 **Flight today:** `movement.py` already has connect, arm, guided mode, takeoff and land, all returning right away. Still needed: `go_to`, `hold`, the three status checks, command confirmations, and the coordinate conversion.
+
+## Running the demo
+
+```bash
+python demo/claw_mission_demo.py --claw-port /dev/ttyUSB0   # real claw (ESP32 on USB)
+python demo/claw_mission_demo.py                            # pretend claw, no hardware
+python demo/claw_mission_demo.py --record demo/backup.mp4   # render a backup video
+```
+
+The hub flies a pretend mission (Search is real) and, at **Pickup**, the real claw closes. A window shows the field, the drone, the current state and the claw; the terminal prints every state change.
 
 ## Running the tests
 
@@ -110,7 +122,7 @@ From the repo root:
 python -m pytest tests/test_hub.py -v
 ```
 
-24 tests fly whole pretend missions: success, no cube found, pickup and NFC retries (and giving up), failed arming, abort on the same cycle, the 7-minute limit, and a dropped cube in the air and on the ground. They also check that Search only runs during SEARCH and that a broken transition table is caught.
+26 tests fly whole pretend missions: success, no cube found, pickup and NFC retries (and giving up), failed arming, abort on the same cycle, the 7-minute limit, and a dropped cube in the air and on the ground. They also check that Search only runs during SEARCH and that a broken transition table is caught.
 
 ## Still to decide
 
