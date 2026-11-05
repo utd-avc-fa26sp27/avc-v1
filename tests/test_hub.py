@@ -94,6 +94,10 @@ class Mission:
                 raise AssertionError("never reached " + state.name + "; stuck in "
                                      + self.hub.state.name)
 
+    def say(self, command):
+        """The leader says something right now (queued for the next tick)."""
+        self.hub.modules.voice.pending.append((self.now, command))
+
     def run_to_finish(self, max_seconds=900.0):
         self.run_until(State.FINISH, max_seconds)
 
@@ -314,6 +318,56 @@ def test_target_command_reaches_search():
     mission = Mission(script=[(0.0, {"kind": "target", "color": CubeColor.RED})])
     mission.tick()
     assert mission.search.planner.target_color == CubeColor.RED
+
+
+# ----------------------------------------------------------------------
+# Target changes mid-mission (VC-08)
+# ----------------------------------------------------------------------
+
+RED_CUBE = (CubeColor.RED, 4.0, 10.0)
+TARGET_RED = {"kind": "target", "color": CubeColor.RED}
+
+
+def test_new_target_while_centering_goes_back_to_search_and_gets_it():
+    mission = Mission(cubes=(YELLOW_CUBE, RED_CUBE))
+    mission.run_until(State.CENTER_ON_CUBE)
+    mission.say(TARGET_RED)
+    mission.tick()
+    assert mission.hub.state == State.SEARCH
+    assert "CENTER_ON_CUBE -> SEARCH (target changed)" in mission.log()
+
+    mission.run_to_finish()
+    assert mission.hub.target_color == CubeColor.RED
+    assert mission.hub.cube_retrieved
+
+
+def test_new_target_during_pickup_opens_the_claw_and_takes_off():
+    mission = Mission(cubes=(YELLOW_CUBE, RED_CUBE))
+    mission.run_until(State.PICKUP)
+    mission.say(TARGET_RED)
+    mission.tick()
+    assert mission.hub.state == State.TAKEOFF
+    assert mission.claw.get_state(mission.now) in ("MOVING", "OPEN")   # letting go
+    assert not mission.hub.cube_retrieved
+
+
+def test_new_target_after_pickup_is_ignored_and_logged():
+    """SUGGESTED until Isaac decides on a RELEASE state."""
+    mission = Mission(cubes=(YELLOW_CUBE, RED_CUBE))
+    mission.run_until(State.RETURN)
+    mission.say(TARGET_RED)
+    mission.run_to_finish()
+    assert mission.hub.target_color == CubeColor.YELLOW
+    assert "already carrying the yellow cube" in mission.log()
+    assert mission.history()[-4:] == [State.RETURN, State.CENTER_ON_START, State.LAND, State.FINISH]
+
+
+def test_repeating_the_same_target_changes_nothing():
+    mission = Mission()
+    mission.run_until(State.CENTER_ON_CUBE)
+    mission.say({"kind": "target", "color": CubeColor.YELLOW})
+    mission.tick()
+    assert mission.hub.state == State.CENTER_ON_CUBE
 
 
 # ----------------------------------------------------------------------
