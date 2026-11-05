@@ -87,12 +87,28 @@ def test_start_corner_change_moves_the_zones_already_sent():
     assert adapter.field.start_corner == "NE"
 
 
-def test_field_size_change_without_zones_sends_nothing():
+def test_spoken_field_size_that_search_cant_match_is_ignored():
+    """Search is built once at launch; a new size would put zones in the wrong place."""
     adapter, lines = make_adapter({"size": [{"cmd": "set_field_size", "width": 40, "length": 45,
                                              "unit": "ft"}]})
     assert say(adapter, "size") == []
-    assert abs(adapter.field.width_m - 40 * FT) < 1e-9
-    assert abs(adapter.field.length_m - 45 * FT) < 1e-9
+    assert abs(adapter.field.width_m - 15 * 3 * FT) < 1e-9          # unchanged
+    assert any("set the field at launch" in line for line in lines)
+
+
+def test_spoken_field_size_that_matches_search_is_accepted():
+    adapter, lines = make_adapter({"size": [{"cmd": "set_field_size", "width": 45, "length": 45,
+                                             "unit": "ft"}]})
+    say(adapter, "size")
+    assert any("field now" in line for line in lines)
+
+
+def test_start_corner_change_on_a_rectangular_field_is_ignored():
+    """SE start swaps Search's width and length, which Search can't do after launch."""
+    field = FieldConfig(width_m=12.0, length_m=14.0)
+    adapter, lines = make_adapter({"start se": [{"cmd": "set_start_corner", "corner": "SE"}]}, field)
+    say(adapter, "start se")
+    assert adapter.field.start_corner == "SW"
 
 
 def test_commands_without_a_hub_kind_are_logged_not_sent():
@@ -140,30 +156,81 @@ def test_interpreter_crash_is_logged_and_the_next_sentence_still_works():
     assert any("interpreter failed" in line for line in lines)
 
 
+def slow_interpreter(release, commands):
+    """An LLM stand-in that waits until `release` is set."""
+    def slow(text):
+        release.wait(timeout=5.0)
+        return Interpretation(text, commands, "llm", 3.0)
+    return slow
+
+
+def wait_for_commands(adapter, seconds=2.0):
+    commands = []
+    deadline = time.monotonic() + seconds
+    while not commands and time.monotonic() < deadline:
+        commands = adapter.get_commands(0.0)
+        time.sleep(0.01)
+    return commands
+
+
 def test_get_commands_never_waits_for_a_slow_llm():
     """The worker thread waits for the LLM; the hub doesn't."""
     release = threading.Event()
-
-    def slow(text):
-        release.wait(timeout=5.0)
-        return Interpretation(text, [{"cmd": "abort", "stealth": False}], "llm", 3.0)
-
-    adapter = VoiceAdapter(interpreter=slow, log=lambda line: None)
+    adapter = VoiceAdapter(interpreter=slow_interpreter(release, [{"cmd": "arm"}]),
+                           log=lambda line: None)
     try:
-        adapter.hear("abort")
+        adapter.hear("turn on")
         started = time.monotonic()
         assert adapter.get_commands(0.0) == []
         assert time.monotonic() - started < 0.05
 
         release.set()
-        commands = []
-        deadline = time.monotonic() + 2.0
-        while not commands and time.monotonic() < deadline:
-            commands = adapter.get_commands(0.0)
-            time.sleep(0.01)
-        assert commands == [{"kind": "abort"}]
+        assert wait_for_commands(adapter) == [{"kind": "start"}]
     finally:
         adapter.close()
+
+
+def test_abort_skips_the_line_while_the_llm_is_busy():
+    """A stuck LLM (or a long sentence ahead in line) never delays an abort."""
+    release = threading.Event()
+    adapter = VoiceAdapter(interpreter=slow_interpreter(release, [{"cmd": "arm"}]),
+                           log=lambda line: None)
+    try:
+        adapter.hear("Keep out of the eastern half and fetch the blue die.")  # LLM busy on this
+        adapter.hear("Abort the mission!")
+        assert adapter.get_commands(0.0) == [{"kind": "abort"}]                 # at once
+    finally:
+        release.set()
+        adapter.close()
+
+
+def test_abort_is_not_sent_twice_when_the_llm_also_hears_it():
+    adapter, lines = make_adapter({"abort now, stay quiet": [{"cmd": "abort", "stealth": True}]})
+    assert say(adapter, "abort now, stay quiet") == [{"kind": "abort"}]
+    assert any("stealth" in line for line in lines)        # the LLM's details still logged
+
+
+def test_field_settings_are_ignored_after_start():
+    """Search took off with the old field; zones in a new frame would be wrong."""
+    adapter, lines = make_adapter({
+        "no sw": [{"cmd": "avoid_region", "region": "SW"}],
+        "turn on": [{"cmd": "arm"}],
+        "start ne": [{"cmd": "set_start_corner", "corner": "NE"}],
+        "size": [{"cmd": "set_field_size", "width": 40, "length": 45, "unit": "ft"}],
+    })
+    say(adapter, "no sw", "turn on")
+    assert say(adapter, "start ne", "size") == []
+    assert adapter.field.start_corner == "SW"
+    assert sum("only before takeoff" in line for line in lines) == 2
+
+
+def test_field_settings_before_start_still_work():
+    adapter, lines = make_adapter({
+        "start ne": [{"cmd": "set_start_corner", "corner": "NE"}],
+        "turn on": [{"cmd": "arm"}],
+    })
+    say(adapter, "start ne", "turn on")
+    assert adapter.field.start_corner == "NE"
 
 
 def test_regex_fallback_when_the_llm_is_down():
