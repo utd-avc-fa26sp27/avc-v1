@@ -101,6 +101,14 @@ AFTER_PICKUP_STATES = {
 # States where the emergency rule doesn't apply (not flying, or already landing).
 NO_EMERGENCY_STATES = {State.STANDBY, State.EMERGENCY_LAND, State.FINISH}
 
+# SUGGESTED: a new target before pickup sends the hub from these back to
+# Search (busy with the old cube, or heading home after a search that came up
+# empty). Search remembers every cube it has seen, so a color it already saw
+# is found again right away. Standby, Takeoff and Search just keep going.
+RESTART_SEARCH_STATES = {
+    State.CENTER_ON_CUBE, State.LAND, State.PICKUP, State.RETURN, State.CENTER_ON_START,
+}
+
 
 def check_transitions(transitions):
     """Catch editing mistakes in TRANSITIONS before anything flies."""
@@ -229,14 +237,38 @@ class Hub:
             if kind == "abort":
                 self.abort_requested = True
             elif kind == "target":
-                self.target_color = command.get("color")
-                self.modules.search.set_target(self.target_color)
+                self.change_target(command.get("color"), now)
             elif kind == "avoid":
                 self.modules.search.set_avoid(command.get("zones", []))
             elif kind == "start" and self.state == State.STANDBY:
                 self.start_requested = True
             else:
                 self.log(now, "ignored command (not valid in " + self.state.name + ")")
+
+    def change_target(self, color, now):
+        """A new target color from the leader (requirement VC-08: act right away)."""
+        if color == self.target_color:
+            return
+        if self.cube_retrieved:
+            # SUGGESTED (ask Isaac): carrying a cube already. Releasing it and
+            # searching again needs a RELEASE state; until then, keep going home.
+            self.log(now, "ignored new target " + str(color.value)
+                     + ": already carrying the " + str(self.target_color.value) + " cube")
+            return
+        self.target_color = color
+        self.modules.search.set_target(color)
+        if self.state in RESTART_SEARCH_STATES:
+            self.restart_search("target changed", now)
+
+    def restart_search(self, reason, now):
+        """Go (back) to Search: from the air directly, from the ground via Takeoff."""
+        self.heading_home = False
+        if self.state == State.PICKUP:
+            self.modules.claw.send_open(now)   # it may be closing on the old cube
+        if self.modules.flight.is_airborne():
+            self.change_state(State.SEARCH, reason, now)
+        else:
+            self.change_state(State.TAKEOFF, reason, now)
 
     # -- rules that apply from many states ------------------------------------
 
@@ -259,13 +291,8 @@ class Hub:
     def handle_dropped_cube(self, now):
         """Draft 2: any state after pickup --cube dropped--> Search."""
         self.cube_retrieved = False
-        self.heading_home = False
         self.modules.search.forget_cube(self.target_color)  # it's not where it was
-        if self.modules.flight.is_airborne():
-            self.change_state(State.SEARCH, "cube dropped", now)
-        else:
-            # On the ground (e.g. during Read NFC): take off first, then search.
-            self.change_state(State.TAKEOFF, "cube dropped", now)
+        self.restart_search("cube dropped", now)  # on the ground (Read NFC): via Takeoff
 
     # -- moving between states --------------------------------------------
 
