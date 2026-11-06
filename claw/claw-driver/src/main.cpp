@@ -36,7 +36,7 @@ void setup() {
 void loop() {
 
     // Read in a packet
-    Packet pktIn;
+    PacketIn pktIn;
     PacketReadStatus pktStat = pktIn.readPacket();
     // Ensure that we got a valid packet (or even got one at all)
     if(pktStat == PacketReadStatus::SUCCESS || pktStat == PacketReadStatus::ERROR_CHECKSUM_MISMATCH) {
@@ -49,22 +49,27 @@ void loop() {
 
 void processCommand(String command) {
     // Check for the command contained in the packet and send a response
-    Packet pktOut;
+    PacketOut pktOut;
     if(command.equals("open")) {
         // Open the claw and send response
         claw.writeMicroseconds(FULL_OPEN_US);
+
         pktOut.setPayload("claw_opened");
         pktOut.sendPacket();
     } else if(command.equals("close")) {
         // Close the claw and send response
         claw.writeMicroseconds(FULL_CLOSE_US);
+
         pktOut.setPayload("claw_closed");
         pktOut.sendPacket();
     } else if(command.startsWith("set_position")) {
+        // Set the claw to a custom position (0-100)
         float val = command.substring(command.indexOf(' ')).toFloat();
+
+        setClawPosition(val);
+
         String res = "claw_position ";
         res.concat(String(val));
-        setClawPosition(val);
         pktOut.setPayload(res.c_str());
         pktOut.sendPacket();
     } else {

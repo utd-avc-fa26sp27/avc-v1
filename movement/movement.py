@@ -1,7 +1,7 @@
 '''
 Copyright (c) 2026 Raytheon
 Author: Hudson Green
-Contributors: N/A
+Contributors: Issac
 Summary: Contains the methods needed to manually control movement of the drone
 '''
 
@@ -89,3 +89,15 @@ def land(cube):
 		# _; _; _; _; lat; lon; alt
 		0, 0, 0, 0, 0, 0, 0								# command params
 	)
+
+# Return to launch (RTL) - flies back to home and lands
+# https://ardupilot.org/copter/docs/common-mavlink-mission-command-messages-mav_cmd.html#mav-cmd-nav-return-to-launch
+def returnToLaunch(cube):
+	cube.mav.command_long_send(
+		cube.target_system,								# ID of vehicle
+		cube.target_component,							# ID of component
+		mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH,	# command
+		0,												# confirmation
+		0, 0, 0, 0, 0, 0, 0								# command params (unused)
+	)
+	log("Return to launch commanded", TAG)
