@@ -217,8 +217,11 @@ bool PacketOut::sendPacket(uint16_t sequenceNo) {
 }
 
 void PacketOut::setPayload(const uint8_t *payload, uint16_t size) {
-	for(size_t i = 0; i < size; ++i) {
-		this->m_payload[i] = payload[i];
+	for(size_t i = 0; i < MAX_PAYLOAD_BYTES; ++i) {
+		if(i < size)
+			this->m_payload[i] = payload[i];
+		else
+			this->m_payload[i] = 0;
 	}
 	this->m_header.checksum = calculateChecksum(payload, size);
 	this->m_header.payloadSize = constrain(size, 0, MAX_PAYLOAD_BYTES);
