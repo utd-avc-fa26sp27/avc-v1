@@ -64,7 +64,7 @@ public:
     bool sendPacket(uint16_t sequenceNo = 0);
 
     void setPayload(const uint8_t *payload, uint16_t size);
-    void setPayload(const char* str);
+    void setPayload(const char *str);
 };
 
 #endif
