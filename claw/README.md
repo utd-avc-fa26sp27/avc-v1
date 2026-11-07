@@ -1,0 +1,73 @@
+# claw-jetson
+Contains the code needed to interface with the claw from the jetson side
+
+# claw-driver
+The code that lives on the ESP32 for directly controlling the claw
+
+Essentially, The jetson python code issues a command such as open or close, which is then transmitted to the ESP32. From there, the ESP32 directly controls the claw's servo to open or close.
+
+# Commands
+- `open`: opens the claw
+- `close`: closes the claw
+- `set_position <amount>`: sets the claw to a custom position, between 0-100
+
+# Packets
+commands are transmitted to the ESP32 via a packet system. The command is encapsulated into a packet, sent over UART to the ESP32, where it is then unwrapped and processed. The ESP32 then sends a packet back containing a response code
+## Packet Structure
+The packet bytestream is little-endian (due to the ESP32, so do keep this in mind)
+Note that 0xAAAB is always in this order regardless of endianness.
+| Preamble Part A | Preamble Part B | Payload Size | Sequence No (optional, unused) | Checksum | Payload |
+|-----------------|-----------------|--------------|--------------------------------|----------|---------|
+| 0xAA (1 byte) | 0xAB (1 byte) | 2 bytes | 2 bytes | 2 bytes | 120 bytes |
+
+## Info on packets for ESP32 End (C++)
+### `PacketOut`
+
+#### `void setPayload(const uint8_t *payload, uint16_t size)`
+- sets a bytestream to be the payload - note that the size is constrained to 120 bytes
+- WARNING: stores reference to payload
+- `payload`: the bytestream you wish to set as the payload of the packet
+- `size`: the size of the payload bytestream in bytes
+#### `void PacketOut::setPayload(const char *str)`
+- sets a c string to be the payload (ensure null terminated) - note that the size is constrained to 120 bytes
+- WARNING: stores reference to payload
+- `str`: The string you wish to set as the payload of the packet
+#### `bool sendPacket(uint16_t sequenceNo = 0)`
+- sends the packet over UART
+- returns true if successful, false if not (such as if Serial.availableForWrite() cannot fit the packet)
+- `sequenceNo`: the sequence number you want to use for the packet (optional)
+
+### `PacketIn`
+
+#### `PacketReadStatus readPacket()`
+- reads in a packet from UART
+- returns a packet read status
+  - `PacketReadStatus::SUCCESS` - packet read in successfully and valid checksum (data is valid)
+  - `PacketReadStatus::ERROR_BUFFER_MIN_NOT_MET` - if there isn't enough bytes in the UART buffer
+  - `PacketReadStatus::ERROR_NO_PREAMBLE_IN_BUFFER` - if no preamble could be located in the UART buffer (no valid packet received)
+  - `PacketReadStatus::ERROR_INVALID_PAYLOAD_SIZE` - if the specified payload size in the received packet exceeds 120 bytes
+  - `PacketReadStatus::ERROR_CHECKSUM_MISMATCH` - if the payload doesn't match the given checksum (note packet can still be read even with bad checksum, but data corruption exists)
+
+### `PacketIn` AND `PacketOut`
+
+#### `void printPacket(HardwareSerial &serialOut)`
+- prints the contents of the packet to specified HW serial device (do NOT use same UART as what is used for the packet data transmission)
+- `serialOut`: please see Arduino docs on HardwareSerial - the device to print out to
+
+#### `uint8_t *getPayload()`
+- get the contents of the payload as a bytestream
+- WARNING: stores reference to payload
+- returns bytestream of payload
+
+#### `const char *getPayloadString()`
+- get the contents of the payload as a c-string
+- WARNING: stores reference to payload - do not modify
+- returns c-string of payload
+
+#### `size_t getPayloadSize()`
+- get the size of the payload
+- returns the size of the payload in bytes
+
+## Info on packets for Jetson End (Python)
+
+TODO: Write Jetson end docs
