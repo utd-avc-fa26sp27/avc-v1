@@ -310,3 +310,4 @@ __marimo__/
 *.Zone.Identifier
 *.Identifier
 *.mp4
+.DS_Store

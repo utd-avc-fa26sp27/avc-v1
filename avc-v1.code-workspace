@@ -1,0 +1,16 @@
+{
+	"folders": [
+		{
+			"path": "."
+		},
+		{
+			"name": "NDEF_Write",
+			"path": "NFC tags/NDEF_Write"
+		},
+		{
+			"name": "NDEF_Read",
+			"path": "NFC tags/NDEF_Read"
+		}
+	],
+	"settings": {}
+}
