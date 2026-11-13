@@ -36,7 +36,7 @@ import math
 import time
 from enum import Enum
 
-from command_center.mission_config import MissionConfig, home_position
+from command_center.mission_config import MissionConfig, home_position, start_zone_margin
 from command_center.types import CubeColor, SearchStatus
 
 # ----------------------------------------------------------------------
@@ -46,6 +46,8 @@ from command_center.types import CubeColor, SearchStatus
 TICK_HZ = 10
 CENTER_TOLERANCE = 0.10          # meters off-center that counts as centered. PLACEHOLDER
 CENTER_TIMEOUT = 15.0            # seconds to center before giving up. PLACEHOLDER
+SETTLE_TIME = 1.0                # seconds to hover, centered, before landing (lets the
+                                 # drone level out so the fixed camera points down). PLACEHOLDER
 PICKUP_MAX_ATTEMPTS = 3          # SUGGESTED (draft 2 retries without a limit)
 NFC_MAX_RETRIES = 3              # draft 2: "NFC message read or 3 retries"
 REQUIRE_START_COMMAND = True     # SUGGESTED: color alone shouldn't launch the drone
@@ -212,6 +214,9 @@ class Hub:
         self.nfc_attempts = 0
         self.nfc_message = None
         self.last_waypoint_sent = None
+        self.centered_since = None       # when centering last came within tolerance
+        self.last_pose = None
+        self.landing_margin = None       # SYS-13: meters inside the start zone (negative = out)
 
         if self.config.target_color is not None:   # a target set in the config file
             self.target_color = CubeColor(self.config.target_color)
@@ -222,6 +227,7 @@ class Hub:
     def tick(self, now):
         """One hub cycle. Safe to call ~10 times a second."""
         pose = self.modules.pose_source.get_pose(now)
+        self.last_pose = pose
         self.handle_commands(now)
 
         # Rules that apply from many states come first, every tick.
@@ -319,6 +325,7 @@ class Hub:
         self.state_entered_at = now
         self.state_history.append(next_state)
         self.last_waypoint_sent = None
+        self.centered_since = None
         entry_action = getattr(self, "enter_" + next_state.name.lower(), None)
         if entry_action is not None:
             entry_action(now)
@@ -411,6 +418,7 @@ class Hub:
         if not self.modules.flight.has_landed():
             return None
         if self.heading_home:
+            self.check_landing_spot(now)
             return "landed_at_start"
         return "landed_at_cube"
 
@@ -487,17 +495,36 @@ class Hub:
 
     # -- helpers ----------------------------------------------------------
 
+    def check_landing_spot(self, now):
+        """SYS-13: is the whole drone inside the start zone? Logged as evidence."""
+        pose = self.last_pose
+        if pose is None:
+            return
+        self.landing_margin = start_zone_margin(self.config, pose.x, pose.y)
+        if self.landing_margin >= 0:
+            self.log(now, "landed inside the start zone (%.2f m to spare)" % self.landing_margin)
+        else:
+            self.log(now, "landed OUTSIDE the start zone (%.2f m over the line)"
+                     % -self.landing_margin)
+
     def center_on(self, target, pose, now, done_event):
         """Nudge the drone over target using the camera's offset.
 
-        Returns done_event once within CENTER_TOLERANCE and settled, else None.
+        Returns done_event once it has stayed within CENTER_TOLERANCE, hovering,
+        for SETTLE_TIME (so the drone is level and the camera points down).
         """
         offset = self.modules.camera.get_offset(target, now)
         if offset is None:
+            self.centered_since = None
             return None  # not visible this tick; the state's timeout decides
         dx, dy = offset
         if math.hypot(dx, dy) <= CENTER_TOLERANCE and self.modules.flight.has_arrived():
-            return done_event
+            if self.centered_since is None:
+                self.centered_since = now
+            if now - self.centered_since >= SETTLE_TIME:
+                return done_event
+            return None
+        self.centered_since = None
         self.send_go_to((pose.x + dx, pose.y + dy, self.config.centering_altitude_m))
         return None
 

@@ -57,6 +57,22 @@ def home_position(config):
     return (half, half)
 
 
+def start_zone_margin(config, x, y):
+    """How far the drone's footprint is inside the start zone, in meters (SYS-13).
+
+    The drone counts as a square drone_width_m wide, centered at (x, y).
+    Positive = fully inside, with that much to spare on the tightest side.
+    Negative = sticking out by that much.
+    """
+    half_drone = config.drone_width_m / 2
+    zone = config.start_zone_m
+    left_gap = x - half_drone
+    right_gap = zone - (x + half_drone)
+    bottom_gap = y - half_drone
+    top_gap = zone - (y + half_drone)
+    return min(left_gap, right_gap, bottom_gap, top_gap)
+
+
 def to_field_config(config):
     """The FieldConfig that Ani's NLP code (voice adapter, field_geometry) uses."""
     return FieldConfig(width_m=config.field_width_m, length_m=config.field_length_m,

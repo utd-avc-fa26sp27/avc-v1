@@ -7,6 +7,7 @@ import pytest
 
 from command_center.mission_config import (MissionConfig, add_config_options, config_from_options,
                                            home_position, load_config, save_config, search_size,
+                                           start_zone_margin,
                                            to_field_config)
 
 
@@ -114,3 +115,27 @@ def test_a_misspelled_setting_is_rejected(tmp_path):
     path = write_json(tmp_path, {"time_limt_s": 180})
     with pytest.raises(ValueError, match="Unknown setting"):
         load_config(path)
+
+
+# -- fully inside the start zone (SYS-13) ----------------------------------------------
+
+
+def test_drone_at_the_center_has_room_to_spare():
+    config = MissionConfig()                       # 1.524 m zone, 0.6 m drone
+    assert start_zone_margin(config, 0.762, 0.762) == pytest.approx(0.462)
+
+
+def test_drone_touching_the_line_has_zero_margin():
+    config = MissionConfig()
+    assert start_zone_margin(config, 0.3, 0.762) == pytest.approx(0.0)
+
+
+def test_drone_sticking_out_has_negative_margin():
+    config = MissionConfig()
+    assert start_zone_margin(config, 1.4, 0.762) == pytest.approx(-0.176)
+
+
+def test_center_inside_but_propellers_out_is_not_inside():
+    """The Rules' picture: arriving isn't enough, the whole vehicle must be in."""
+    config = MissionConfig()
+    assert start_zone_margin(config, 1.4, 1.4) < 0     # center is inside the zone
