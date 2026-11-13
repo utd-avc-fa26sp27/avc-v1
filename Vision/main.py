@@ -6,18 +6,26 @@ from controller import VisualServoController
 from detection import ZEDYOLODetector
 
 CUBE_COLORS = frozenset({"red", "blue", "yellow", "black"})
+# Class order of the trained cube model -- MUST match the order in its data.yaml (names: [...]).
+# TODO: confirm with whoever trained the model.
+CUBE_CLASS_NAMES = ["black", "blue", "red", "yellow"]
 
 def main():
     parser = argparse.ArgumentParser(description="ZED Native YOLO Visual Servoing")
     parser.add_argument("--onnx", default="best.onnx", help="Path to YOLO ONNX file")
     parser.add_argument("--conf", type=float, default=40.0, help="Confidence threshold")
-    parser.add_argument("--target-color", choices=sorted(CUBE_COLORS), default="yellow", help="Target color")
+    parser.add_argument("--target-color", choices=sorted(CUBE_COLORS) + ["any"], default="yellow",
+                        help="Target color, or 'any' to track the most confident detection of any class")
+    parser.add_argument("--raw-labels", action="store_true",
+                        help="Show class indices instead of cube color names (use with non-cube models like yolo11n)")
     args = parser.parse_args()
 
-    detector = ZEDYOLODetector(onnx_path=args.onnx, confidence_thresh=args.conf)
+    detector = ZEDYOLODetector(onnx_path=args.onnx, confidence_thresh=args.conf,
+                               class_names=None if args.raw_labels else CUBE_CLASS_NAMES)
     controller = VisualServoController(kp=0.002, max_speed=0.4)
 
-    img_cx, img_cy = 1280 // 2, 720 // 2
+    img_w, img_h = detector.width, detector.height
+    img_cx, img_cy = img_w // 2, img_h // 2
     print("[INFO] Starting execution loop... Press 'q' to exit.")
 
     try:
@@ -27,8 +35,8 @@ def main():
                 continue
 
             annotated = frame.copy()
-            cv2.line(annotated, (img_cx, 0), (img_cx, 720), (255, 0, 0), 1)
-            cv2.line(annotated, (0, img_cy), (1280, img_cy), (255, 0, 0), 1)
+            cv2.line(annotated, (img_cx, 0), (img_cx, img_h), (255, 0, 0), 1)
+            cv2.line(annotated, (0, img_cy), (img_w, img_cy), (255, 0, 0), 1)
 
             target = max(detections, key=lambda d: d['confidence']) if detections else None
 

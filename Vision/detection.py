@@ -1,4 +1,3 @@
-import sys
 import pyzed.sl as sl
 import numpy as np
 
@@ -6,10 +5,15 @@ class ZEDYOLODetector:
     """
     Wrapper for ZED X Camera running native ONNX YOLO model via TensorRT.
     """
-    def __init__(self, onnx_path: str, confidence_thresh: float = 40.0):
+    def __init__(self, onnx_path: str, confidence_thresh: float = 40.0, class_names=None):
+        # class_names maps the model's class index (raw_label) to a name, e.g. ["black", "blue", "red", "yellow"].
+        # It must match the class order in the training data.yaml. If None, labels are the class index as a string.
+        self.class_names = list(class_names) if class_names else None
+
         self.zed = sl.Camera()
         init_params = sl.InitParameters()
-        init_params.camera_resolution = sl.RESOLUTION.HD720
+        # ZED X supports HD1200, HD1080 and SVGA (not HD720). SVGA (960x600) is fastest on the Orin Nano.
+        init_params.camera_resolution = sl.RESOLUTION.SVGA
         init_params.depth_mode = sl.DEPTH_MODE.NONE  # Disabled for max Orin Nano 2D performance
         init_params.coordinate_system = sl.COORDINATE_SYSTEM.RIGHT_HANDED_Y_UP
         
@@ -33,7 +37,8 @@ class ZEDYOLODetector:
         
         self.zed_image = sl.Mat()
         self.objects = sl.Objects()
-        self.width, self.height = 1280, 720
+        res = self.zed.get_camera_information().camera_configuration.resolution
+        self.width, self.height = res.width, res.height
 
     def grab_frame_and_detections(self, target_color: str = None):
         """Grabs a frame and retrieves parsed object detections matching target color."""
@@ -49,10 +54,14 @@ class ZEDYOLODetector:
         if self.objects.is_new:
             img_cx, img_cy = self.width // 2, self.height // 2
             for obj in self.objects.object_list:
-                label = str(obj.raw_label).lower().strip()
+                class_id = int(obj.raw_label)
+                if self.class_names and 0 <= class_id < len(self.class_names):
+                    label = self.class_names[class_id].lower()
+                else:
+                    label = str(class_id)
                 conf = float(obj.confidence)
 
-                if target_color and label != target_color:
+                if target_color and target_color != "any" and label != target_color:
                     continue
 
                 box_2d = obj.bounding_box_2d
