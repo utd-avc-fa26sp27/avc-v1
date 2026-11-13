@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import math
 
+from command_center.mission_config import MissionConfig, home_position
 from command_center.types import CubeColor, Detection, Pose
 
 
@@ -124,12 +125,15 @@ class FakeFlight:
 
 
 class FakeCamera:
-    """Sees cubes (and the start-area marker) within view_radius of the drone."""
+    """Sees cubes (and the start-area marker) within view_radius of the drone.
 
-    def __init__(self, flight, cubes=(), home=(0.5, 0.5), view_radius=1.0, confidence=0.9):
+    home: where the start-area marker is (default: the standard start zone's center).
+    """
+
+    def __init__(self, flight, cubes=(), home=None, view_radius=1.0, confidence=0.9):
         self.flight = flight                 # to know where the drone is
         self.cubes = list(cubes)             # list of (CubeColor, x, y)
-        self.home = home
+        self.home = home if home is not None else home_position(MissionConfig())
         self.view_radius = view_radius
         self.confidence = confidence
 

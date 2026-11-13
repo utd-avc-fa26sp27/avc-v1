@@ -1,57 +1,37 @@
-"""Builds the mission's field-dependent pieces from ONE field config.
+"""Builds the mission's pieces from ONE MissionConfig.
 
-Why: Search and the voice adapter both need the field size and start
-corner. If each had its own numbers, spoken avoid zones could land in the
-wrong place. Build both here, from the same FieldConfig (requirement SYS-16:
-field size and start location configurable in software).
+Why: Search, the voice adapter and the hub all need the field size and
+start corner. If each had its own numbers, spoken avoid zones or the trip
+home could land in the wrong place. Build them all here, from the same
+config (requirement SYS-16).
 
     parser = argparse.ArgumentParser()
-    add_field_options(parser)
-    args = parser.parse_args()
-    field = field_from_options(args)
-    search = build_search(field)
-    voice = build_voice(field)
+    add_config_options(parser)               # from mission_config
+    config = config_from_options(parser.parse_args())
+    search = build_search(config)
+    voice = build_voice(config)
+    hub = Hub(Modules(search=search, voice=voice, ...), config)
 
 The field frame always starts at the start corner (nlp/field_geometry.py),
-so the hub's HOME_POSITION near (0, 0) is right for any corner.
+so the start zone is always next to (0, 0), whichever corner the judges pick.
 """
 
 from __future__ import annotations
 
 from command_center.adapters.voice_adapter import VoiceAdapter
-from command_center.hub import CRUISE_ALTITUDE
-from nlp.field_geometry import field_dims
-from nlp.intent import CORNERS, YD, FieldConfig
+from command_center.mission_config import search_size, to_field_config
 from nlp.llm_intent import DEFAULT_URL
 from search.snake_planner import SnakePlanner
 
-SEARCH_SPACING = 2.0   # meters between legs. PLACEHOLDER (camera footprint, Search contract Q4)
-SEARCH_MARGIN = 1.0    # meters from the walls. PLACEHOLDER
 
-DEFAULT_FIELD_M = 15 * YD   # 15 x 15 yd (Rules)
-
-
-def add_field_options(parser):
-    """Adds --field WIDTHxLENGTH (meters, west-east x south-north) and --start-corner."""
-    parser.add_argument("--field", default="%.3fx%.3f" % (DEFAULT_FIELD_M, DEFAULT_FIELD_M),
-                        help="field size in meters, WIDTHxLENGTH (west-east x south-north)")
-    parser.add_argument("--start-corner", choices=CORNERS, default="SW",
-                        help="corner the judges put the start zone in")
-
-
-def field_from_options(args):
-    width_text, _, length_text = args.field.lower().partition("x")
-    return FieldConfig(width_m=float(width_text), length_m=float(length_text),
-                       start_corner=args.start_corner)
-
-
-def build_search(field):
+def build_search(config):
     """SnakePlanner sized for this field, in the field frame of its start corner."""
-    width, length = field_dims(field)
-    return SnakePlanner(width, length, CRUISE_ALTITUDE, SEARCH_SPACING, SEARCH_MARGIN)
+    width, length = search_size(config)
+    return SnakePlanner(width, length, config.cruise_altitude_m, config.lane_spacing_m,
+                        config.wall_margin_m)
 
 
-def build_voice(field, interpreter=None, llm_url=DEFAULT_URL, log=print, background=True):
-    """Voice adapter that shares Search's field config."""
-    return VoiceAdapter(field=field, interpreter=interpreter, llm_url=llm_url, log=log,
-                        background=background)
+def build_voice(config, interpreter=None, llm_url=DEFAULT_URL, log=print, background=True):
+    """Voice adapter that shares Search's field."""
+    return VoiceAdapter(field=to_field_config(config), interpreter=interpreter, llm_url=llm_url,
+                        log=log, background=background)
