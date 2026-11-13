@@ -10,6 +10,7 @@ from command_center.fakes import FakeCamera, FakeClaw, FakeFlight, FakePayload, 
 from command_center.hub import (
     NFC_MAX_RETRIES,
     PICKUP_MAX_ATTEMPTS,
+    SETTLE_TIME,
     TRANSITIONS,
     Hub,
     Modules,
@@ -347,6 +348,58 @@ def test_target_from_the_config_needs_only_a_start_command():
     mission.run_to_finish()
     assert mission.hub.target_color == CubeColor.YELLOW
     assert mission.hub.cube_retrieved
+
+
+# ----------------------------------------------------------------------
+# Landing fully inside the start zone (SYS-13) and settling first
+# ----------------------------------------------------------------------
+
+
+def log_time(mission, text):
+    """Mission time (s) of the first log line containing text."""
+    for line in mission.log_lines:
+        if text in line:
+            return float(line[1:line.index(" s]")])
+    raise AssertionError("not in the log: " + text)
+
+
+def test_landing_inside_the_start_zone_is_checked_and_logged():
+    mission = Mission()
+    mission.run_to_finish()
+    assert mission.hub.landing_margin > 0.3          # near the center: ~0.46 m to spare
+    assert "landed inside the start zone" in mission.log()
+
+
+def test_landing_outside_the_start_zone_is_logged():
+    """The camera sees the start marker in the wrong place, so the drone lands off the zone."""
+    flight = FakeFlight()
+    mission = Mission(flight=flight)
+    mission.hub.modules.camera.home = (1.5, 0.762)   # marker misplaced near the edge
+    mission.run_to_finish()
+    assert mission.hub.landing_margin < 0
+    assert "landed OUTSIDE the start zone" in mission.log()
+
+
+def test_no_landing_check_after_an_emergency():
+    mission = Mission(cubes=(), script=[TARGET_YELLOW, START, (20.0, {"kind": "abort"})])
+    mission.run_to_finish()
+    assert mission.hub.landing_margin is None
+
+
+def test_hovers_centered_before_landing_at_start():
+    mission = Mission()
+    mission.run_to_finish()
+    arrived = log_time(mission, "RETURN -> CENTER_ON_START")
+    landing = log_time(mission, "CENTER_ON_START -> LAND")
+    assert landing - arrived >= SETTLE_TIME
+
+
+def test_hovers_centered_before_landing_on_the_cube():
+    mission = Mission()
+    mission.run_to_finish()
+    centering = log_time(mission, "SEARCH -> CENTER_ON_CUBE")
+    landing = log_time(mission, "CENTER_ON_CUBE -> LAND")
+    assert landing - centering >= SETTLE_TIME
 
 
 # ----------------------------------------------------------------------
