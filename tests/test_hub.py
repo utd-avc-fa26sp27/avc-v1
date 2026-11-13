@@ -8,21 +8,22 @@ import pytest
 
 from command_center.fakes import FakeCamera, FakeClaw, FakeFlight, FakePayload, FakeVoice
 from command_center.hub import (
-    MISSION_TIME_LIMIT,
     NFC_MAX_RETRIES,
     PICKUP_MAX_ATTEMPTS,
+    SETTLE_TIME,
     TRANSITIONS,
     Hub,
     Modules,
     State,
     check_transitions,
 )
+from command_center.mission_config import MissionConfig, home_position
+from command_center.mission_setup import build_search
 from command_center.types import CubeColor
-from search.snake_planner import SnakePlanner
 
-FIELD_SIZE = 13.716
 TICK = 0.1
-HOME = (0.5, 0.5)
+STANDARD = MissionConfig()
+HOME = home_position(STANDARD)            # center of the start zone
 
 YELLOW_CUBE = (CubeColor.YELLOW, 9.5, 7.0)
 TARGET_YELLOW = (0.0, {"kind": "target", "color": CubeColor.YELLOW})
@@ -64,22 +65,22 @@ class Mission:
     """A hub wired to fakes plus the real Search, with handy accessors."""
 
     def __init__(self, script=(TARGET_YELLOW, START), cubes=(YELLOW_CUBE,), flight=None,
-                 claw=None, payload=None):
+                 claw=None, payload=None, config=STANDARD):
         self.flight = flight if flight is not None else FakeFlight()
         self.claw = claw if claw is not None else FakeClaw()
         self.payload = payload if payload is not None else FakePayload()
-        self.search = SearchSpy(SnakePlanner(FIELD_SIZE, FIELD_SIZE, 1.3, 2.0, 1.0))
+        self.search = SearchSpy(build_search(config))
         modules = Modules(
             search=self.search,
             pose_source=self.flight,
-            camera=FakeCamera(self.flight, cubes, home=HOME),
+            camera=FakeCamera(self.flight, cubes, home=home_position(config)),
             voice=FakeVoice(script),
             flight=self.flight,
             claw=self.claw,
             payload=self.payload,
         )
         self.log_lines = []
-        self.hub = Hub(modules, log=self.log_lines.append)
+        self.hub = Hub(modules, config, log=self.log_lines.append)
         self.search.hub = self.hub
         self.now = 0.0
 
@@ -277,7 +278,7 @@ def test_abort_mid_search_lands_on_the_same_tick():
 
 def test_time_limit_triggers_emergency_land():
     mission = Mission(cubes=(), flight=FakeFlight(speed=0.2))  # too slow to finish
-    mission.run_to_finish(max_seconds=MISSION_TIME_LIMIT + 120)
+    mission.run_to_finish(max_seconds=STANDARD.time_limit_s + 120)
     assert State.EMERGENCY_LAND in mission.history()
     assert "mission time limit reached" in mission.log()
 
@@ -299,6 +300,106 @@ def test_dropped_cube_on_the_ground_takes_off_before_searching():
     mission.tick()
     assert mission.hub.state == State.TAKEOFF
     assert "READ_NFC -> TAKEOFF (cube dropped)" in mission.log()
+
+
+# ----------------------------------------------------------------------
+# Mission settings from the config (SYS-16)
+# ----------------------------------------------------------------------
+
+
+def config_with(**changes):
+    values = dict(STANDARD.__dict__)
+    values.update(changes)
+    return MissionConfig(**values)
+
+
+def test_time_limit_comes_from_the_config():
+    mission = Mission(cubes=(), config=config_with(time_limit_s=30))
+    mission.run_until(State.EMERGENCY_LAND)
+    assert mission.now - mission.hub.mission_start_time == pytest.approx(30.0, abs=0.2)
+    assert "time limit 30 s" in mission.log()
+
+
+def test_drone_lands_in_the_center_of_the_start_zone():
+    mission = Mission()
+    mission.run_to_finish()
+    assert HOME == pytest.approx((0.762, 0.762))
+    assert (mission.flight.x, mission.flight.y) == pytest.approx(HOME, abs=0.2)
+
+
+def test_bigger_start_zone_moves_home():
+    config = config_with(start_zone_m=3.0)
+    mission = Mission(config=config)
+    mission.run_to_finish()
+    assert (mission.flight.x, mission.flight.y) == pytest.approx((1.5, 1.5), abs=0.2)
+
+
+def test_altitudes_come_from_the_config():
+    mission = Mission(config=config_with(cruise_altitude_m=2.0, centering_altitude_m=0.8))
+    mission.run_until(State.LAND)
+    assert ("takeoff", 2.0) in mission.flight.commands_received
+    centering_heights = [command[3] for command in mission.flight.commands_received
+                         if command[0] == "go_to" and command[3] == 0.8]
+    assert len(centering_heights) > 0
+
+
+def test_target_from_the_config_needs_only_a_start_command():
+    mission = Mission(script=[START], config=config_with(target_color="yellow"))
+    mission.run_to_finish()
+    assert mission.hub.target_color == CubeColor.YELLOW
+    assert mission.hub.cube_retrieved
+
+
+# ----------------------------------------------------------------------
+# Landing fully inside the start zone (SYS-13) and settling first
+# ----------------------------------------------------------------------
+
+
+def log_time(mission, text):
+    """Mission time (s) of the first log line containing text."""
+    for line in mission.log_lines:
+        if text in line:
+            return float(line[1:line.index(" s]")])
+    raise AssertionError("not in the log: " + text)
+
+
+def test_landing_inside_the_start_zone_is_checked_and_logged():
+    mission = Mission()
+    mission.run_to_finish()
+    assert mission.hub.landing_margin > 0.3          # near the center: ~0.46 m to spare
+    assert "landed inside the start zone" in mission.log()
+
+
+def test_landing_outside_the_start_zone_is_logged():
+    """The camera sees the start marker in the wrong place, so the drone lands off the zone."""
+    flight = FakeFlight()
+    mission = Mission(flight=flight)
+    mission.hub.modules.camera.home = (1.5, 0.762)   # marker misplaced near the edge
+    mission.run_to_finish()
+    assert mission.hub.landing_margin < 0
+    assert "landed OUTSIDE the start zone" in mission.log()
+
+
+def test_no_landing_check_after_an_emergency():
+    mission = Mission(cubes=(), script=[TARGET_YELLOW, START, (20.0, {"kind": "abort"})])
+    mission.run_to_finish()
+    assert mission.hub.landing_margin is None
+
+
+def test_hovers_centered_before_landing_at_start():
+    mission = Mission()
+    mission.run_to_finish()
+    arrived = log_time(mission, "RETURN -> CENTER_ON_START")
+    landing = log_time(mission, "CENTER_ON_START -> LAND")
+    assert landing - arrived >= SETTLE_TIME
+
+
+def test_hovers_centered_before_landing_on_the_cube():
+    mission = Mission()
+    mission.run_to_finish()
+    centering = log_time(mission, "SEARCH -> CENTER_ON_CUBE")
+    landing = log_time(mission, "CENTER_ON_CUBE -> LAND")
+    assert landing - centering >= SETTLE_TIME
 
 
 # ----------------------------------------------------------------------

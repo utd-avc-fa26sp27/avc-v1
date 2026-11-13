@@ -5,7 +5,7 @@ Follows Isaac's FSM draft 2 (command_center/FSM_Draft_2.png). Every tick
     1. Reads the drone's pose and any new voice commands.
     2. Checks the two "from many states" rules FIRST, so they're never
        delayed by a tick:
-         - Emergency (abort command or 7-minute limit), from any state
+         - Emergency (abort command or the time limit), from any state
          - Cube dropped, from any state after pickup
     3. Runs the current state's behavior. Only that state's modules are
        called, so the drone can't search while picking up a cube.
@@ -17,10 +17,13 @@ transition to ITSELF (Pickup and Read NFC retries): that re-runs its entry
 action, i.e. a fresh attempt.
 
 HOW TO CHANGE THE MISSION:
+    - Mission settings (field, start corner, time limit, altitudes, ...):
+                        a config file, see command_center/mission_config.py.
+                        No code change needed (requirement SYS-16).
     - Change an arrow:  edit TRANSITIONS.
     - Add a state:      add it to State, give it a row in TRANSITIONS, and
                         write enter_<state>() / tick_<state>() (both optional).
-    - Change a number:  edit the settings below.
+    - Tune a number:    edit the tuning settings below.
 The hub checks TRANSITIONS on startup and refuses to run if it's broken.
 
 Marked PLACEHOLDER = a guess until measured or decided.
@@ -33,19 +36,18 @@ import math
 import time
 from enum import Enum
 
-from command_center.types import SearchStatus
+from command_center.mission_config import MissionConfig, home_position, start_zone_margin
+from command_center.types import CubeColor, SearchStatus
 
 # ----------------------------------------------------------------------
-# Settings
+# Tuning settings (mission settings live in the config, not here)
 # ----------------------------------------------------------------------
 
 TICK_HZ = 10
-MISSION_TIME_LIMIT = 7 * 60      # seconds (Rules doc)
-CRUISE_ALTITUDE = 1.3            # meters. PLACEHOLDER (Search contract Q4)
-CENTERING_ALTITUDE = 1.0         # meters while centering. PLACEHOLDER
 CENTER_TOLERANCE = 0.10          # meters off-center that counts as centered. PLACEHOLDER
 CENTER_TIMEOUT = 15.0            # seconds to center before giving up. PLACEHOLDER
-HOME_POSITION = (0.5, 0.5)       # field frame, start area. PLACEHOLDER (Q1)
+SETTLE_TIME = 1.0                # seconds to hover, centered, before landing (lets the
+                                 # drone level out so the fixed camera points down). PLACEHOLDER
 PICKUP_MAX_ATTEMPTS = 3          # SUGGESTED (draft 2 retries without a limit)
 NFC_MAX_RETRIES = 3              # draft 2: "NFC message read or 3 retries"
 REQUIRE_START_COMMAND = True     # SUGGESTED: color alone shouldn't launch the drone
@@ -183,8 +185,13 @@ class Modules:
 
 
 class Hub:
-    def __init__(self, modules, transitions=None, log=print):
+    """config: a MissionConfig (field, start corner, time limit, altitudes, ...).
+    Leave it out to use the standard competition settings."""
+
+    def __init__(self, modules, config=None, transitions=None, log=print):
         self.modules = modules
+        self.config = config if config is not None else MissionConfig()
+        self.home = home_position(self.config)   # center of the start zone
         self.transitions = transitions if transitions is not None else TRANSITIONS
         check_transitions(self.transitions)
         self.log_function = log
@@ -207,12 +214,20 @@ class Hub:
         self.nfc_attempts = 0
         self.nfc_message = None
         self.last_waypoint_sent = None
+        self.centered_since = None       # when centering last came within tolerance
+        self.last_pose = None
+        self.landing_margin = None       # SYS-13: meters inside the start zone (negative = out)
+
+        if self.config.target_color is not None:   # a target set in the config file
+            self.target_color = CubeColor(self.config.target_color)
+            self.modules.search.set_target(self.target_color)
 
     # -- the one call the run loop makes ----------------------------------
 
     def tick(self, now):
         """One hub cycle. Safe to call ~10 times a second."""
         pose = self.modules.pose_source.get_pose(now)
+        self.last_pose = pose
         self.handle_commands(now)
 
         # Rules that apply from many states come first, every tick.
@@ -278,7 +293,7 @@ class Hub:
         if self.abort_requested:
             return True
         if self.mission_start_time is not None:
-            if now - self.mission_start_time >= MISSION_TIME_LIMIT:
+            if now - self.mission_start_time >= self.config.time_limit_s:
                 self.log(now, "mission time limit reached")
                 return True
         return False
@@ -310,6 +325,7 @@ class Hub:
         self.state_entered_at = now
         self.state_history.append(next_state)
         self.last_waypoint_sent = None
+        self.centered_since = None
         entry_action = getattr(self, "enter_" + next_state.name.lower(), None)
         if entry_action is not None:
             entry_action(now)
@@ -344,6 +360,10 @@ class Hub:
         status = self.modules.flight.preflight_status()
         if status == "READY":
             self.mission_start_time = now
+            config = self.config
+            self.log(now, "settings: field %.2f x %.2f m, start corner %s, time limit %.0f s"
+                     % (config.field_width_m, config.field_length_m, config.start_corner,
+                        config.time_limit_s))
             return "ready"
         if status == "FAILED":
             # SUGGESTED: arming can fail pre-arm checks. Stay on the ground,
@@ -354,7 +374,7 @@ class Hub:
         return None
 
     def enter_takeoff(self, now):
-        self.modules.flight.takeoff(CRUISE_ALTITUDE)
+        self.modules.flight.takeoff(self.config.cruise_altitude_m)
 
     def tick_takeoff(self, now, pose):
         if not self.modules.flight.has_arrived():  # reached takeoff altitude
@@ -384,7 +404,7 @@ class Hub:
 
     def enter_center_on_cube(self, now):
         x, y, z = self.target_position
-        self.send_go_to((x, y, CENTERING_ALTITUDE))
+        self.send_go_to((x, y, self.config.centering_altitude_m))
 
     def tick_center_on_cube(self, now, pose):
         if self.time_in_state(now) > CENTER_TIMEOUT:
@@ -398,6 +418,7 @@ class Hub:
         if not self.modules.flight.has_landed():
             return None
         if self.heading_home:
+            self.check_landing_spot(now)
             return "landed_at_start"
         return "landed_at_cube"
 
@@ -443,7 +464,7 @@ class Hub:
 
     def enter_return(self, now):
         self.heading_home = True
-        self.send_go_to((HOME_POSITION[0], HOME_POSITION[1], CRUISE_ALTITUDE))
+        self.send_go_to((self.home[0], self.home[1], self.config.cruise_altitude_m))
 
     def tick_return(self, now, pose):
         if self.modules.flight.has_arrived():
@@ -451,7 +472,7 @@ class Hub:
         return None
 
     def enter_center_on_start(self, now):
-        self.send_go_to((HOME_POSITION[0], HOME_POSITION[1], CENTERING_ALTITUDE))
+        self.send_go_to((self.home[0], self.home[1], self.config.centering_altitude_m))
 
     def tick_center_on_start(self, now, pose):
         if self.time_in_state(now) > CENTER_TIMEOUT:
@@ -474,18 +495,37 @@ class Hub:
 
     # -- helpers ----------------------------------------------------------
 
+    def check_landing_spot(self, now):
+        """SYS-13: is the whole drone inside the start zone? Logged as evidence."""
+        pose = self.last_pose
+        if pose is None:
+            return
+        self.landing_margin = start_zone_margin(self.config, pose.x, pose.y)
+        if self.landing_margin >= 0:
+            self.log(now, "landed inside the start zone (%.2f m to spare)" % self.landing_margin)
+        else:
+            self.log(now, "landed OUTSIDE the start zone (%.2f m over the line)"
+                     % -self.landing_margin)
+
     def center_on(self, target, pose, now, done_event):
         """Nudge the drone over target using the camera's offset.
 
-        Returns done_event once within CENTER_TOLERANCE and settled, else None.
+        Returns done_event once it has stayed within CENTER_TOLERANCE, hovering,
+        for SETTLE_TIME (so the drone is level and the camera points down).
         """
         offset = self.modules.camera.get_offset(target, now)
         if offset is None:
+            self.centered_since = None
             return None  # not visible this tick; the state's timeout decides
         dx, dy = offset
         if math.hypot(dx, dy) <= CENTER_TOLERANCE and self.modules.flight.has_arrived():
-            return done_event
-        self.send_go_to((pose.x + dx, pose.y + dy, CENTERING_ALTITUDE))
+            if self.centered_since is None:
+                self.centered_since = now
+            if now - self.centered_since >= SETTLE_TIME:
+                return done_event
+            return None
+        self.centered_since = None
+        self.send_go_to((pose.x + dx, pose.y + dy, self.config.centering_altitude_m))
         return None
 
     def send_go_to(self, waypoint, min_change=0.05):
