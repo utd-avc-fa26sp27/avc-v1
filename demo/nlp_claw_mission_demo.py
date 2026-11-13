@@ -10,15 +10,18 @@ What's real and what's simulated:
 
 Run from the repo root:
 
-    python demo/mission_demo.py                    # scripted leader, live window
-    python demo/mission_demo.py --type             # YOU type the leader's sentences
-    python demo/mission_demo.py --record demo/mission.mp4   # backup video, no waiting
-    python demo/mission_demo.py --stills demo/frame         # a few PNGs (checking the look)
+    python demo/nlp_claw_mission_demo.py                    # scripted leader, live window
+    python demo/nlp_claw_mission_demo.py --type             # YOU type the leader's sentences
+    python demo/nlp_claw_mission_demo.py --record demo/mission.mp4   # backup video, no waiting
+    python demo/nlp_claw_mission_demo.py --stills demo/frame         # a few PNGs (checking the look)
+
+Mission settings (SYS-16), same options as the real launcher:
+    --config config/changed.json  a settings file (default: the Rules values)
+    --start-corner NE  --field 11x12  --time-limit 180  --target red
 
 Optional hardware and software (all off by default):
     --claw-port /dev/ttyUSB0      the real claw's ESP32
     --llm                         Ani's local model at http://127.0.0.1:8081 (llama-server)
-    --field 13.716x13.716 --start-corner SW
 
 Sentences to try with --type:
     Retrieve the red box and bring it back to the starting zone.
@@ -40,28 +43,46 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from command_center.adapters.claw_adapter import ClawAdapter, load_packet_module  # noqa: E402
 from command_center.fakes import FakeCamera, FakeFlight, FakePayload  # noqa: E402
-from command_center.hub import HOME_POSITION, Hub, Modules, State, run  # noqa: E402
-from command_center.mission_setup import (add_field_options, build_search, build_voice,  # noqa: E402
-                                          field_from_options)
+from command_center.hub import Hub, Modules, State, run  # noqa: E402
+from command_center.mission_config import (add_config_options, config_from_options,  # noqa: E402
+                                           home_position, search_size, to_field_config)
+from command_center.mission_setup import build_search, build_voice  # noqa: E402
 from command_center.types import CubeColor  # noqa: E402
 from nlp.field_geometry import start_zone_rect  # noqa: E402
 from nlp.languageInstructions import regex_only  # noqa: E402
 
-# The leader's sentences in the scripted run: (seconds after launch, sentence).
-SCRIPT = [
-    (0.5, "Retrieve the red box and bring it back to the starting zone."),
-    (1.0, "Avoid the northeast quarter of the field."),
-    (2.0, "turn on"),
-    (38.0, "Change of plans, the black one is the target now."),
+# The quarter diagonally across from the start corner, in compass words.
+# Avoiding it never covers the start zone, whichever corner the judges pick.
+OPPOSITE_QUARTER = {"SW": "northeast", "NE": "southwest", "SE": "northwest", "NW": "southeast"}
+
+
+def make_script(config):
+    """The leader's sentences in the scripted run: (seconds after launch, sentence)."""
+    return [
+        (0.5, "Retrieve the red box and bring it back to the starting zone."),
+        (1.0, "Avoid the " + OPPOSITE_QUARTER[config.start_corner] + " quarter of the field."),
+        (2.0, "turn on"),
+        (38.0, "Change of plans, the black one is the target now."),
+    ]
+
+
+# Cubes on the floor: (color, fraction of the way along x, fraction along y),
+# so they stay inside the field whatever size the config gives it.
+CUBE_SPOTS = [
+    (CubeColor.RED, 0.22, 0.79),
+    (CubeColor.BLACK, 0.77, 0.23),
+    (CubeColor.YELLOW, 0.79, 0.79),
+    (CubeColor.BLUE, 0.44, 0.50),
 ]
 
-# Cubes on the floor: (color, x, y) in field meters.
-CUBES = [
-    (CubeColor.RED, 3.0, 10.8),
-    (CubeColor.BLACK, 10.5, 3.2),
-    (CubeColor.YELLOW, 10.8, 10.8),
-    (CubeColor.BLUE, 6.0, 6.8),
-]
+
+def place_cubes(config):
+    """Cubes as (color, x, y) in field meters for this config's field."""
+    width, length = search_size(config)
+    cubes = []
+    for color, along_x, along_y in CUBE_SPOTS:
+        cubes.append((color, round(along_x * width, 2), round(along_y * length, 2)))
+    return cubes
 
 # Colors (one job each)
 BG = "#f8f8f6"
@@ -167,30 +188,33 @@ class Demo:
     """Everything one demo run needs, built from the command-line options."""
 
     def __init__(self, args, echo, background_voice):
-        self.field = field_from_options(args)
+        self.config = config_from_options(args)
+        self.config_label = os.path.basename(args.config) if args.config else "default settings"
+        self.field = to_field_config(self.config)     # for drawing the start zone
+        self.cubes = place_cubes(self.config)
         self.flight = FakeFlight(speed=args.speed)
         self.claw, self.esp32, self.claw_label = make_claw(args.claw_port)
         self.hub_log = Logbook(echo)
         self.voice_log = Logbook(echo)
 
         interpreter = None if args.llm else regex_only
-        self.voice = build_voice(self.field, interpreter=interpreter,
+        self.voice = build_voice(self.config, interpreter=interpreter,
                                  llm_url=args.llm or "http://127.0.0.1:8081",
                                  log=self.voice_log, background=background_voice)
         self.voice_label = "local model (" + args.llm + ")" if args.llm else "regex parser"
 
-        self.search = build_search(self.field)
+        self.search = build_search(self.config)
         self.hub = Hub(Modules(
             search=self.search,
             pose_source=self.flight,
-            camera=FakeCamera(self.flight, CUBES, home=HOME_POSITION),
+            camera=FakeCamera(self.flight, self.cubes, home=home_position(self.config)),
             voice=self.voice,
             flight=self.flight,
             claw=self.claw,
             payload=FakePayload(message="CUBE ID 7"),
-        ), log=self.hub_log)
+        ), self.config, log=self.hub_log)
 
-        self.script = [] if args.type else list(SCRIPT)
+        self.script = [] if args.type else make_script(self.config)
         self.next_line = 0
 
     def say_scripted_lines(self, seconds_since_launch, interpret_now):
@@ -287,7 +311,7 @@ class MissionView:
         ax.plot(self.trail_x, self.trail_y, color=PATH_COLOR, linewidth=2, zorder=3)
 
         # cubes: the target is outlined; Search's confirmed sightings get a tick
-        for color, cube_x, cube_y in CUBES:
+        for color, cube_x, cube_y in demo.cubes:
             carried = hub.cube_retrieved and color == hub.target_color
             if carried:
                 cube_x, cube_y = flight.x, flight.y - 0.75
@@ -306,8 +330,11 @@ class MissionView:
         ax.add_patch(Circle((flight.x, flight.y), size, facecolor="none", edgecolor=INK,
                             linewidth=2.4, zorder=5))
         ax.add_patch(Circle((flight.x, flight.y), size * 0.35, color=INK, zorder=6))
-        ax.set_title("Field %.1f x %.1f m from above, start corner %s"
-                     % (width, length, demo.field.start_corner), fontsize=12, color=INK, loc="left")
+        ax.set_title("Field %.1f x %.1f m from above, start corner %s  (%s)"
+                     % (width, length, demo.field.start_corner, demo.config_label),
+                     fontsize=12, color=INK, loc="left")
+        ax.text(0.0, -0.03, "Drawn in the field frame: the start corner is always bottom-left.",
+                transform=ax.transAxes, fontsize=9, color=MUTED, va="top")
 
     def draw_panel(self, now):
         from matplotlib.patches import FancyBboxPatch
@@ -328,7 +355,8 @@ class MissionView:
                    color=state_color, va="top")
         elapsed = 0.0 if hub.mission_start_time is None else now - hub.mission_start_time
         target = "none yet" if hub.target_color is None else hub.target_color.value + " cube"
-        panel.text(0.0, 0.865, "Time %.1f s     Target: %s" % (max(elapsed, 0.0), target),
+        panel.text(0.0, 0.865, "Time %.1f of %.0f s     Target: %s"
+                   % (max(elapsed, 0.0), demo.config.time_limit_s, target),
                    fontsize=12, color=INK, va="top")
 
         # claw
@@ -509,7 +537,7 @@ def save_stills(args):
 
 def main():
     parser = argparse.ArgumentParser(description="Leader's Intent + hub + Search + claw demo.")
-    add_field_options(parser)
+    add_config_options(parser)
     parser.add_argument("--type", action="store_true", help="type the leader's sentences yourself")
     parser.add_argument("--llm", nargs="?", const="http://127.0.0.1:8081", default="",
                         metavar="URL", help="use Ani's local model (llama-server)")
