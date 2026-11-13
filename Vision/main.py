@@ -18,6 +18,8 @@ def main():
                         help="Target color, or 'any' to track the most confident detection of any class")
     parser.add_argument("--raw-labels", action="store_true",
                         help="Show class indices instead of cube color names (use with non-cube models like yolo11n)")
+    parser.add_argument("--headless", action="store_true",
+                        help="Run without the video window (e.g. over SSH with no display); stop with Ctrl+C")
     args = parser.parse_args()
 
     detector = ZEDYOLODetector(onnx_path=args.onnx, confidence_thresh=args.conf,
@@ -50,12 +52,16 @@ def main():
             else:
                 print("[SEARCHING] Scanning for target die...")
 
-            cv2.imshow("ZED Visual Servoing", annotated)
-            if cv2.waitKey(1) & 0xFF == ord('q'):
-                break
+            if not args.headless:
+                cv2.imshow("ZED Visual Servoing", annotated)
+                if cv2.waitKey(1) & 0xFF == ord('q'):
+                    break
+    except KeyboardInterrupt:
+        pass
     finally:
         detector.close()
-        cv2.destroyAllWindows()
+        if not args.headless:
+            cv2.destroyAllWindows()
 
 if __name__ == "__main__":
     main()
