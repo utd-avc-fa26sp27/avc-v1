@@ -14,7 +14,9 @@ class ZEDYOLODetector:
         init_params = sl.InitParameters()
         # ZED X supports HD1200, HD1080 and SVGA (not HD720). SVGA (960x600) is fastest on the Orin Nano.
         init_params.camera_resolution = sl.RESOLUTION.SVGA
-        init_params.depth_mode = sl.DEPTH_MODE.NONE  # Disabled for max Orin Nano 2D performance
+        # The ZED object detection module requires depth. NEURAL_LIGHT is the fastest neural depth mode;
+        # fall back to PERFORMANCE on older SDKs that don't have it.
+        init_params.depth_mode = getattr(sl.DEPTH_MODE, "NEURAL_LIGHT", None) or sl.DEPTH_MODE.PERFORMANCE
         init_params.coordinate_system = sl.COORDINATE_SYSTEM.RIGHT_HANDED_Y_UP
         
         status = self.zed.open(init_params)
@@ -24,7 +26,8 @@ class ZEDYOLODetector:
         obj_param = sl.ObjectDetectionParameters()
         obj_param.detection_model = sl.OBJECT_DETECTION_MODEL.CUSTOM_YOLOLIKE_BOX_OBJECTS
         obj_param.custom_onnx_file = onnx_path
-        obj_param.enable_tracking = True
+        # Object tracking requires positional tracking to be enabled first; we only need per-frame boxes.
+        obj_param.enable_tracking = False
         obj_param.enable_segmentation = False
 
         err = self.zed.enable_object_detection(obj_param)
