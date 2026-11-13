@@ -1,44 +1,39 @@
-"""Search and the voice adapter are built from the same field config."""
-
-import argparse
+"""Search and the voice adapter are built from the same mission config."""
 
 import pytest
 
-from command_center.mission_setup import (add_field_options, build_search, build_voice,
-                                          field_from_options)
+from command_center.mission_config import MissionConfig
+from command_center.mission_setup import build_search, build_voice
 from nlp.llm_intent import Interpretation
 
 
-def options(*words):
-    parser = argparse.ArgumentParser()
-    add_field_options(parser)
-    return parser.parse_args(list(words))
+def test_standard_search_covers_15_by_15_yards():
+    search = build_search(MissionConfig())
+    assert (search.field_width, search.field_length) == pytest.approx((13.716, 13.716))
 
 
-def test_default_field_is_15_by_15_yards_from_the_sw_corner():
-    field = field_from_options(options())
-    assert field.width_m == pytest.approx(13.716)
-    assert field.length_m == pytest.approx(13.716)
-    assert field.start_corner == "SW"
+def test_search_uses_the_configs_altitude_and_spacing():
+    search = build_search(MissionConfig(cruise_altitude_m=1.6, lane_spacing_m=1.5))
+    assert search.altitude == pytest.approx(1.6)
+    assert search.spacing == pytest.approx(1.5)
 
 
 def test_search_is_sized_in_the_field_frame_of_the_start_corner():
     """Start SE: the field frame's x runs north, so Search's width is the length."""
-    field = field_from_options(options("--field", "12x14", "--start-corner", "SE"))
-    search = build_search(field)
+    search = build_search(MissionConfig(field_width_m=12, field_length_m=14, start_corner="SE"))
     assert (search.field_width, search.field_length) == pytest.approx((14.0, 12.0))
 
 
 def test_spoken_avoid_zone_lands_inside_searchs_field():
     """A zone from the voice adapter fits the field Search flies, for every corner."""
     for corner in ("SW", "SE", "NE", "NW"):
-        field = field_from_options(options("--field", "12x14", "--start-corner", corner))
-        search = build_search(field)
+        config = MissionConfig(field_width_m=12, field_length_m=14, start_corner=corner)
+        search = build_search(config)
 
         def avoid_ne(text):
             return Interpretation(text, [{"cmd": "avoid_region", "region": "NE"}], "llm", 0.0)
 
-        voice = build_voice(field, interpreter=avoid_ne, log=lambda line: None, background=False)
+        voice = build_voice(config, interpreter=avoid_ne, log=lambda line: None, background=False)
         voice.hear("avoid the northeast quarter")
         voice.understand_waiting()
         (command,) = voice.get_commands(0.0)
