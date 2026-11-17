@@ -7,8 +7,8 @@ from detection import ZEDYOLODetector
 
 CUBE_COLORS = frozenset({"red", "blue", "yellow", "black"})
 # Class order of the trained cube model -- MUST match the order in its data.yaml (names: [...]).
-# TODO: confirm with whoever trained the model.
-CUBE_CLASS_NAMES = ["black", "blue", "red", "yellow"]
+# From the CVAT dataset data.yaml: 0 die-black, 1 die-yellow, 2 die-blue, 3 die-red.
+CUBE_CLASS_NAMES = ["black", "yellow", "blue", "red"]
 
 def main():
     parser = argparse.ArgumentParser(description="ZED Native YOLO Visual Servoing")
