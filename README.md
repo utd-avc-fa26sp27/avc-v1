@@ -14,3 +14,4 @@ marta.tatu@rtx.com (primary)
 trey.williams@rtx.com
 
 Discord
+https://discord.gg/4rYfFcpkMe
