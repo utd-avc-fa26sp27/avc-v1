@@ -32,35 +32,36 @@ def connect():
 	return cube
 
 # Validates that OPTICAL_FLOW and DISTANCE_SENSOR messages are actively streaming.
-# DO NOT FLY DRONE IF THIS TEST FAILS
-def checkSensors(cube, timeout_s=5):
-	start = time.time()
-	flow_ok = False
-	lidar_ok = False
-	flow_quality = 0
-	lidar_dist = 0.0
+# Obsolete as we are no longer using the sensors. Instead ensure zed_to_cube.py is sending position data
+# TODO: Make a check to ensure receiving valid VSLAM info
+# def checkSensors(cube, timeout_s=5):
+# 	start = time.time()
+# 	flow_ok = False
+# 	lidar_ok = False
+# 	flow_quality = 0
+# 	lidar_dist = 0.0
 
-	while time.time() - start < timeout_s:
-		msg = cube.recv_match(type=['OPTICAL_FLOW', 'DISTANCE_SENSOR'], blocking=False)
-		if msg:
-			if msg.get_type() == 'OPTICAL_FLOW':
-				flow_quality = msg.quality  # 0 to 255
-				flow_ok = flow_quality > 50  # Ensure adequate surface texture/lighting
-			elif msg.get_type() == 'DISTANCE_SENSOR':
-				lidar_dist = msg.current_distance / 100.0  # cm to meters
-				lidar_ok = True
+# 	while time.time() - start < timeout_s:
+# 		msg = cube.recv_match(type=['OPTICAL_FLOW', 'DISTANCE_SENSOR'], blocking=False)
+# 		if msg:
+# 			if msg.get_type() == 'OPTICAL_FLOW':
+# 				flow_quality = msg.quality  # 0 to 255
+# 				flow_ok = flow_quality > 50  # Ensure adequate surface texture/lighting
+# 			elif msg.get_type() == 'DISTANCE_SENSOR':
+# 				lidar_dist = msg.current_distance / 100.0  # cm to meters
+# 				lidar_ok = True
 
-		if flow_ok and lidar_ok:
-			log(f"Sensors Healthy -> Flow Quality: {flow_quality}/255, Lidar Alt: {lidar_dist:.2f}m", TAG)
-			return True
+# 		if flow_ok and lidar_ok:
+# 			log(f"Sensors Healthy -> Flow Quality: {flow_quality}/255, Lidar Alt: {lidar_dist:.2f}m", TAG)
+# 			return True
 
-		time.sleep(0.05)
+# 		time.sleep(0.05)
 
-	log(f"Sensor Check FAILED! Flow OK: {flow_ok} (Q:{flow_quality}), Lidar OK: {lidar_ok}", "ERROR")
-	return False
+# 	log(f"Sensor Check FAILED! Flow OK: {flow_ok} (Q:{flow_quality}), Lidar OK: {lidar_ok}", "ERROR")
+# 	return False
 
 # Defines the drone's origin coordinates based on its current position
-# Needed in GPS-denied environments
+# Needed in GPS-denied environments - ensure vision data is already being sent before calling this function
 def setEKFOrigin(cube, lat: float = 0.0, lon: float = 0.0, alt: float = 0.0):
 	cube.mav.set_gps_global_origin_send(
 		cube.target_system,
@@ -107,7 +108,7 @@ def setArm(cube, armed: int):
 
 # For setting the mode the drone is in
 # Ex: 'ALT_HOLD', 'GUIDED_NOGPS', 'STABILIZE', 'LAND'
-# For moving drone via this library, set to GUIDED_NOGPS
+# For moving drone via this library, set to GUIDED (ensure you call setEKFOrigin() first to work without a GPS)
 def controlMode(cube, mode: str):
 	modeMap = cube.mode_mapping()
 	if modeMap is None or mode not in modeMap:
