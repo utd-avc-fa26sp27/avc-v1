@@ -1,0 +1,8 @@
+path: /home/sigma/Desktop
+train: /home/sigma/Desktop/Train.txt
+val: /home/sigma/Desktop/Val.txt
+names:
+  0: die-black
+  1: die-yellow
+  2: die-blue
+  3: die-red
