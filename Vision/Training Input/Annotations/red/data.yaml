@@ -1,0 +1,7 @@
+Train: Train.txt
+names:
+  0: die-black
+  1: die-yellow
+  2: die-blue
+  3: die-red
+path: .
