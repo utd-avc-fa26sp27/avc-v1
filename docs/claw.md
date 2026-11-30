@@ -24,13 +24,15 @@ Note that 0xAAAB is always in this order regardless of endianness.
 ### `PacketOut`
 
 #### `void setPayload(const uint8_t *payload, uint16_t size)`
+> [!Note]
+> stores only a reference to payload
 - sets a bytestream to be the payload - note that the size is constrained to 120 bytes
-- WARNING: stores reference to payload
 - `payload`: the bytestream you wish to set as the payload of the packet
 - `size`: the size of the payload bytestream in bytes
 #### `void PacketOut::setPayload(const char *str)`
+> [!Note]
+> stores only a reference to payload
 - sets a c string to be the payload (ensure null terminated) - note that the size is constrained to 120 bytes
-- WARNING: stores reference to payload
 - `str`: The string you wish to set as the payload of the packet
 #### `bool sendPacket(uint16_t sequenceNo = 0)`
 - sends the packet over UART
@@ -55,13 +57,15 @@ Note that 0xAAAB is always in this order regardless of endianness.
 - `serialOut`: please see Arduino docs on HardwareSerial - the device to print out to
 
 #### `uint8_t *getPayload()`
+> [!Note]
+> returns only a reference to payload
 - get the contents of the payload as a bytestream
-- WARNING: stores reference to payload
 - returns bytestream of payload
 
 #### `const char *getPayloadString()`
+> [!Note]
+> returns only a reference to payload - do not modify
 - get the contents of the payload as a c-string
-- WARNING: stores reference to payload - do not modify
 - returns c-string of payload
 
 #### `size_t getPayloadSize()`
