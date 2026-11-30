@@ -2,6 +2,8 @@
 The main library for controlling the drone from the Jetson. Include this in any script that controls movement.
 
 ## Project Setup Instructions
+> [!Warning]
+> Only one connection should be established via this module on the entire Jetson!
 
 Configure flight paramaters inside `movement.py`
 - `MAVLINK_CONNECTION`: the serial device corresponding to the Cube Orange
@@ -17,6 +19,8 @@ You must first establish a connection to the Cube Orange flight controller befor
 ```python
 cube = dc.connect()
 ```
+> [!Warning]
+> Only one instance of this should ever exist *on the entire Jetson* at a given time!!!
 
 The most important thing to remember is that the drone does not have any idea where it is located unless we send VSLAM data collected from the ZED camera. We should create a background thread that handles this:
 ```python
@@ -32,7 +36,8 @@ To ensure that the Cube Orange is receiving proper EKF information (position inf
 if not dc.checkSensors(cube):
   raise RuntimeError("Error: VSLAM EKF health check failed.")
 ```
-> IMPORTANT: Never issue flight commands if this check fails.
+> [!IMPORTANT]
+> Never issue flight commands if this check fails.
 
 At this point, the Cube Orange should be receiving valid EKF sensor data. We should set an artificial GPS "origin" as our starting position:
 ```python
@@ -58,7 +63,8 @@ if dc.controlMode(cube, "GUIDED") and dc.setArm(cube, 1):
 - Return to launch (RTL) - flies back to home and lands
 - `cube`: the cube object created by `connect()`
 ### `setVelocity(cube, vx: float, vy: float, vz:float, yawDeg: float = 0.0)`
-> Warning: Will cause movement until safety timeout reached (3 seconds by default I think)
+> [!Note]
+> Will cause movement until safety timeout reached (3 seconds by default I think)
 - Set the desired velocity of the drone - should be called repeatedly
 - `cube`: the cube object created by `connect()`
 - `vx`: Forward (+) / Backward (-) [m/s]
