@@ -58,8 +58,8 @@ if dc.controlMode(cube, "GUIDED") and dc.setArm(cube, 1):
 - Return to launch (RTL) - flies back to home and lands
 - `cube`: the cube object created by `connect()`
 ### `setVelocity(cube, vx: float, vy: float, vz:float, yawDeg: float = 0.0)`
-- Set the desired velocity of the drone - should be called repeatedly
 > Warning: Will cause movement until safety timeout reached (3 seconds by default I think)
+- Set the desired velocity of the drone - should be called repeatedly
 - `cube`: the cube object created by `connect()`
 - `vx`: Forward (+) / Backward (-) [m/s]
 - `vy`: Right (+) / Left (-) [m/s]
