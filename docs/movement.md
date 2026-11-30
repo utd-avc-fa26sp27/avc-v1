@@ -2,8 +2,6 @@
 The main library for controlling the drone from the Jetson. Include this in any script that controls movement.
 
 ## Project Setup Instructions
-> [!Warning]
-> Only one connection should be established via this module on the entire Jetson!
 
 Configure flight paramaters inside `movement.py`
 - `MAVLINK_CONNECTION`: the serial device corresponding to the Cube Orange
@@ -19,8 +17,8 @@ You must first establish a connection to the Cube Orange flight controller befor
 ```python
 cube = dc.connect()
 ```
-> [!Warning]
-> Only one instance of this should ever exist *on the entire Jetson* at a given time!!!
+> [!Caution]
+> Only one instance of this should ever exist *on the entire Jetson* at a given time!!! Running other scripts that do this, or doing this multiple times can cause unexpected behavior which could lead to the drone crashing.
 
 The most important thing to remember is that the drone does not have any idea where it is located unless we send VSLAM data collected from the ZED camera. We should create a background thread that handles this:
 ```python
