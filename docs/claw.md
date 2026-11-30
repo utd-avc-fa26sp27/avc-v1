@@ -1,7 +1,7 @@
-# claw-jetson
+# claw/claw-jetson
 Contains the code needed to interface with the claw from the jetson side
 
-# claw-driver
+# claw/claw-driver
 The code that lives on the ESP32 for directly controlling the claw
 
 Essentially, The jetson python code issues a command such as open or close, which is then transmitted to the ESP32. From there, the ESP32 directly controls the claw's servo to open or close.
