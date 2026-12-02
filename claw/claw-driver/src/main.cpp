@@ -24,7 +24,7 @@ void setup() {
 
     // For communication between self and jetson
     //Packet::begin(9600, false);
-    Serial.begin(9600);
+    Serial.begin(BAUD_RATE);
 
     claw.setPeriodHertz(50);
     claw.attach(PINOUT_SERVO, FULL_OPEN_US, FULL_CLOSE_US);
