@@ -12,7 +12,7 @@
 #define PINOUT_SERVO 16     // GPIO pin for the servo PWM output
 #define BAUD_RATE 9600      // Please set this to the desired rate in bits/sec (set to 115200bps in prod)
 
-static const int FULL_OPEN_US = 700;
+static const int FULL_OPEN_US = 825;   // lower is moer open
 static const int FULL_CLOSE_US = 1700;
 
 static Servo claw;
@@ -53,13 +53,13 @@ void processCommand(String command) {
     if(command.equals("open")) {
         // Open the claw and send response
         claw.writeMicroseconds(FULL_OPEN_US);
-
+        delay(750);
         pktOut.setPayload("claw_opened");
         pktOut.sendPacket();
     } else if(command.equals("close")) {
         // Close the claw and send response
         claw.writeMicroseconds(FULL_CLOSE_US);
-
+        delay(750);
         pktOut.setPayload("claw_closed");
         pktOut.sendPacket();
     } else if(command.startsWith("set_position")) {
@@ -67,7 +67,7 @@ void processCommand(String command) {
         float val = command.substring(command.indexOf(' ')).toFloat();
 
         setClawPosition(val);
-
+        delay(750);
         String res = "claw_position ";
         res.concat(String(val));
         pktOut.setPayload(res.c_str());
