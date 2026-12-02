@@ -1,10 +1,7 @@
-# claw/claw-jetson
-Contains the code needed to interface with the claw from the jetson side
+Essentially, The Jetson Python code issues a command such as open or close, which is then transmitted to the ESP32 via a packet. From there, the ESP32 directly controls the claw's servo to open or close.
 
-# claw/claw-driver
-The code that lives on the ESP32 for directly controlling the claw
-
-Essentially, The jetson python code issues a command such as open or close, which is then transmitted to the ESP32. From there, the ESP32 directly controls the claw's servo to open or close.
+# claw/claw-driver [Hudson Green]
+The code that lives on the ESP32 for directly controlling the claw. To work on this code, please use the [PlatformIO IDE](https://marketplace.visualstudio.com/items?itemName=platformio.platformio-ide) extension with VSCode.
 
 # Commands
 - `open`: opens the claw
@@ -72,6 +69,18 @@ Note that 0xAAAB is always in this order regardless of endianness.
 - get the size of the payload
 - returns the size of the payload in bytes
 
-## Info on packets for Jetson End (Python)
+# claw/claw-jetson [Sriram & Hudson]
+Contains the code needed to interface with the claw from the jetson side
+## `packet.py` [Sriram]
+These mirror the packet system for the ESP32. See the ESP32 docs above for packet formatting.
 
-TODO: Write Jetson end docs
+TODO for Sriram: write docs for your Jetson-side packet transmission code so people can use it
+
+## `packet-runner.py` [Hudson Green]
+This tool is useful for issuing commands from the Jetson to the ESP32 to control the claw.
+
+Simply run `python packet_runner.py` and you will be presented with options on controlling the claw. Ensure that the ESP32 is connected via USB to the Jetson.
+You can do the following with this test tool:
+- Open the claw
+- Close the claw
+- Set a custom claw position from 0-100 (Where 0 is completely open and 100 is completely closed)
