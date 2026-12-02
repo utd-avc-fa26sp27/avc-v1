@@ -1,7 +1,11 @@
 Essentially, The Jetson Python code issues a command such as open or close, which is then transmitted to the ESP32 via a packet. From there, the ESP32 directly controls the claw's servo to open or close.
 
 # claw/claw-driver [Hudson Green]
-The code that lives on the ESP32 for directly controlling the claw. To work on this code, please use the [PlatformIO IDE](https://marketplace.visualstudio.com/items?itemName=platformio.platformio-ide) extension with VSCode.
+> you may [contact me](https://www.linkedin.com/in/hkgr/) if you have questions, but try and figure it out yourself and read these docs first - don't expect a quick response
+
+The code that lives on the ESP32 for directly controlling the claw. To work on this code, please use the [PlatformIO IDE](https://marketplace.visualstudio.com/items?itemName=platformio.platformio-ide) extension with VSCode. However, you really should not need to modify the ESP32 side of the code (other than the configuration variables in main.cpp) as it's pretty much done.
+
+To flash code to the ESP32, plug it into your computer, and click on the little right arrow at the bottom of VSCode or click "PlatformIO: Upload." You may have to hold a button on the ESP32 for it to successfully flash to the microcontroller if you get a connection error when attempting to flash code.
 
 # Commands
 - `open`: opens the claw
