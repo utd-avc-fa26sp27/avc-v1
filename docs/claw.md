@@ -17,6 +17,9 @@ commands are transmitted to the ESP32 via a packet system. The command is encaps
 ## Packet Structure
 The packet bytestream is little-endian (due to the ESP32, so do keep this in mind)
 Note that 0xAAAB is always in this order regardless of endianness.
+> [!Caution]
+> It is generally unwise to change/refactor the way packets are formatted or the size of attributes without considering the necessary modifications within the rest of the code to accommodate these changes. Remember the max size of the entire packet must fit within Serial's output buffer.
+
 | Preamble Part A | Preamble Part B | Payload Size | Sequence No (optional, unused) | Checksum | Payload |
 |-----------------|-----------------|--------------|--------------------------------|----------|---------|
 | 0xAA (1 byte) | 0xAB (1 byte) | 2 bytes | 2 bytes | 2 bytes | 120 bytes |
