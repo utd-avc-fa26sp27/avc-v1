@@ -2,7 +2,8 @@
  * Copyright (c) 2026 Raytheon
  * Author: Hudson Green https://linkedin.com/in/hkgr/
  * Contributors: N/A
- * Summary: A basic packet for sending data over serial
+ * Summary: A basic packet for sending/receiving data over serial. See packet.cpp to 
+ *          see how each function is implemented.
  */
 
 #ifndef PACKET_HPP

@@ -2,13 +2,14 @@
  * Copyright (c) 2026 Raytheon
  * Author: Hudson Green https://linkedin.com/in/hkgr/
  * Contributors: N/A
- * Summary: A basic packet for sending data over serial
+ * Summary: A basic packet for sending/receiving data over serial. There should not be a 
+ * 			need to modify this file. See packet.hpp to get a general overview on usage.
  */
 
 #include "packet.hpp"
 
 /**
- * Called when packet parsing fails or packet is otherwise invalid
+ * Called when packet parsing fails or packet is otherwise invalid (helper function)
  */
 void onInvalidPacket() {
 	Serial.println("NAK");
