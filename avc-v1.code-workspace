@@ -1,0 +1,16 @@
+{
+	"folders": [
+		{
+			"path": "."
+		},
+		{
+			"name": "UnitNFC_3Reader_SDASwitch",
+			"path": "NFC tags/UnitNFC_3Reader_SDASwitch"
+		},
+		{
+			"name": "UnitNFC_NDEF_Continuous",
+			"path": "NFC tags/UnitNFC_NDEF_Continuous"
+		}
+	],
+	"settings": {}
+}
