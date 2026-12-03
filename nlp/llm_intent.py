@@ -28,6 +28,7 @@ from nlp.languageInstructions import COLORS, _normalize, parse
 
 DEFAULT_URL = "http://127.0.0.1:8081"
 TIMEOUT_S = 10.0
+MAX_TOKENS = 160   # a looping small model otherwise runs ~35 s on the Pi
 
 DIRECTIONS = ["N", "S", "E", "W"]
 QUARTERS = ["NE", "NW", "SE", "SW"]
@@ -52,6 +53,7 @@ COMMAND_SCHEMA = {
     "properties": {
         "commands": {
             "type": "array",
+            "maxItems": 4,
             "items": {"anyOf": [
                 _cmd("retrieve", {"color": _color, "region": {"anyOf": [_region, {"type": "null"}]}},
                      ["color", "region"]),
@@ -97,6 +99,9 @@ NE_corner, NW_corner, SE_corner, SW_corner are corners.
 Rules: output only what the leader asked for. Several instructions in one sentence
 become several commands, in the order given. If the instruction is not about the
 mission, output {"commands": []}. Never invent a color or region the leader did not say.
+Bringing the die back to the start is always part of the mission: it is not a command.
+"quarter" means NE/NW/SE/SW; only use a _corner region when the leader says "corner".
+If the leader corrects themselves ("no wait", "instead"), output only the final choice.
 """
 
 FEW_SHOT = [
@@ -107,8 +112,16 @@ FEW_SHOT = [
      [{"cmd": "location_hint", "color": "yellow", "region": "SE"}]),
     ("Keep out of the eastern half and fetch the blue die.",
      [{"cmd": "avoid_region", "region": "E"}, {"cmd": "retrieve", "color": "blue", "region": None}]),
+    ("Keep to the far north of the field until you reach the western half and then get the red die in the southwest corner.",
+     [{"cmd": "route_constraint", "stay_in": "N", "until": "W"},
+      {"cmd": "retrieve", "color": "red", "region": "SW_corner"}]),
     ("Hug the west side until you're in the northern half.",
      [{"cmd": "route_constraint", "stay_in": "W", "until": "N"}]),
+    ("Grab the blue box and bring it back to the starting zone.",
+     [{"cmd": "retrieve", "color": "blue", "region": None}]),
+    ("Get the red one, no wait, the yellow one.", [{"cmd": "retrieve", "color": "yellow", "region": None}]),
+    ("Stay out of the southwest quarter and the northeast corner.",
+     [{"cmd": "avoid_region", "region": "SW"}, {"cmd": "avoid_region", "region": "NE_corner"}]),
     ("Land immediately.", [{"cmd": "abort", "stealth": False}]),
     ("What's the weather like?", []),
 ]
@@ -187,7 +200,7 @@ def ask_llm(text: str, url: str = DEFAULT_URL, timeout: float = TIMEOUT_S) -> st
     body = {
         "messages": _messages(text),
         "temperature": 0,
-        "max_tokens": 256,
+        "max_tokens": MAX_TOKENS,
         "response_format": {"type": "json_schema", "json_schema": {"name": "commands", "schema": COMMAND_SCHEMA}},
         # Qwen3-style models: skip the thinking block.
         "chat_template_kwargs": {"enable_thinking": False},
@@ -198,30 +211,153 @@ def ask_llm(text: str, url: str = DEFAULT_URL, timeout: float = TIMEOUT_S) -> st
         return json.load(resp)["choices"][0]["message"]["content"]
 
 
+# ---- harness: clean the text, skip the LLM when easy, repair its answer ---------
+
+# Whisper homophones, only where the context makes the meaning clear.
+_ASR_FIXES = [
+    (r"\bread\b(?=\s+(?:die|dice|cube|box|block|one|object)\b)", "red"),
+    (r"\b(?:the|a)\s+read\b", lambda m: m.group(0)[:-4] + "red"),
+    (r"\bblew\b(?=\s+(?:die|dice|cube|box|block|one|object)\b)", "blue"),
+    (r"\bdye\b", "die"),
+    (r"\b(north|south)\s+(east|west)\b", r"\1\2"),
+]
+_STEALTH_WORDS = ["undetected", "quiet", "quietly", "stealth", "unseen", "silent", "low"]
+_AVOID_CUES = re.compile(r"\b(avoid\w*|stay(?:ing)? (?:out|away|clear)|keep(?:ing)? (?:out|away|clear)|"
+                         r"steer clear|don t (?:go|enter|fly)|do not (?:go|enter|fly)|never (?:go|enter)|"
+                         r"no fly)\b")
+_ROUTE_CUES = re.compile(r"\b(until|till|before)\b")
+# Anything that suggests more than one instruction, or a correction: ask the LLM.
+_COMPLEX = re.compile(r"\b(and|then|until|till|while|but|instead|wait|no|not|don t|after|before|also|except)\b|,")
+_REGIONISH = re.compile(r"north|south|east|west|corner|quarter|half|side|wall|center|centre|middle")
+
+
+def clean_asr(text: str) -> str:
+    for pattern, repl in _ASR_FIXES:
+        text = re.sub(pattern, repl, text, flags=re.IGNORECASE)
+    return text
+
+
+def _easy(p: str, regex_cmds: list[dict]) -> bool:
+    """True if the regex parser alone can be trusted with this sentence."""
+    if len(regex_cmds) != 1 or _COMPLEX.search(p):
+        return False
+    cmd = regex_cmds[0]
+    if cmd["cmd"] == "abort":
+        return True
+    colors = sum(bool(re.search(rf"\b{c}\b", p)) for c in COLORS)
+    if cmd["cmd"] == "retrieve":
+        if _AVOID_CUES.search(p) or _ROUTE_CUES.search(p):
+            return False
+        return colors == 1 and (cmd.get("region") is not None or not _REGIONISH.search(p))
+    return cmd["cmd"] in ("avoid_region", "arm", "set_start_corner", "set_field_size") and colors == 0
+
+
+def _fix_region(region: Optional[str], p: str) -> Optional[str]:
+    """Match corner vs quarter to what was said, e.g. NE_corner -> NE if no 'corner'."""
+    if not region:
+        return region
+    base, _, kind = region.partition("_")
+    if kind == "corner" and "corner" not in p:
+        return base
+    if base in QUARTERS and not kind:
+        words = r"\s*-?\s*".join(_DIR_WORDS[d] for d in base)
+        if re.search(rf"{words}(?:ern)?\s+corner", p):
+            return base + "_corner"
+    return region
+
+
+def repair(cmds: list[dict], p: str) -> tuple[Optional[list[dict]], list[str]]:
+    """Fix or drop the small model's typical mistakes. None = reject (use regex)."""
+    notes, out = [], []
+    for c in cmds:
+        c = dict(c)
+        for key in ("region", "stay_in", "until"):
+            if key in c:
+                fixed = _fix_region(c[key], p)
+                if fixed != c[key]:
+                    notes.append(f"{key} {c[key]} -> {fixed}")
+                    c[key] = fixed
+        kind = c["cmd"]
+        if kind == "abort":
+            said = any(re.search(rf"\b{w}\b", p) for w in _STEALTH_WORDS)
+            if c.get("stealth") != said:
+                notes.append(f"stealth -> {said}")
+                c["stealth"] = said
+        if kind == "avoid_region" and not _AVOID_CUES.search(p):
+            notes.append(f"dropped avoid {c['region']}: no avoid wording")
+            continue
+        if kind == "route_constraint" and not _ROUTE_CUES.search(p):
+            notes.append("dropped route_constraint: no 'until'")
+            continue
+        if kind == "set_start_corner" and any(re.search(rf"\b{col}\b", p) for col in COLORS):
+            notes.append("dropped set_start_corner: sentence is about a die")
+            continue
+        problem = _grounded(c, p)
+        if problem:
+            if kind == "retrieve" and problem.startswith("region"):
+                notes.append(f"retrieve region dropped: {problem}")
+                c["region"] = None
+            elif kind in ("retrieve", "abort", "set_field_size"):
+                return None, notes + [f"ungrounded: {problem}"]
+            else:
+                notes.append(f"dropped {kind}: {problem}")
+                continue
+        if c not in out:
+            out.append(c)
+    avoided = {c["region"] for c in out if c["cmd"] == "avoid_region"}
+    for c in out:
+        if c["cmd"] == "retrieve" and c.get("region") in avoided:
+            notes.append(f"retrieve region {c['region']} is also avoided: dropped it")
+            c["region"] = None
+    retrieves = [c for c in out if c["cmd"] == "retrieve"]
+    if len(retrieves) > 1:
+        notes.append("several targets: kept the last")
+        out = [c for c in out if c["cmd"] != "retrieve" or c is retrieves[-1]]
+    return out, notes
+
+
 def interpret(text: str, url: str = DEFAULT_URL, timeout: float = TIMEOUT_S) -> Interpretation:
+    original = text
+    text = clean_asr(text)
     p = _normalize(text)
     regex_cmds = from_regex(parse(text))
+    notes = [f"asr fix: {text!r}"] if text != original else []
+    if _easy(p, regex_cmds):
+        return Interpretation(original, regex_cmds, "regex", 0.0, notes=notes + ["simple sentence: llm skipped"])
+
     t0 = time.monotonic()
     try:
         raw = ask_llm(text, url, timeout)
     except (urllib.error.URLError, TimeoutError, OSError, KeyError, ValueError) as e:
         src = "regex" if regex_cmds else "none"
-        return Interpretation(text, regex_cmds, src, time.monotonic() - t0, notes=[f"llm unavailable: {e}"])
+        return Interpretation(original, regex_cmds, src, time.monotonic() - t0, notes=notes + [f"llm unavailable: {e}"])
     latency = time.monotonic() - t0
 
     try:
         cmds = json.loads(raw)["commands"]
     except (ValueError, KeyError, TypeError) as e:
-        return Interpretation(text, regex_cmds, "regex" if regex_cmds else "none", latency, raw,
-                              [f"bad llm json: {e}"])
+        return Interpretation(original, regex_cmds, "regex" if regex_cmds else "none", latency, raw,
+                              notes + [f"bad llm json: {e}"])
 
-    problems = [r for r in (_grounded(c, p) for c in cmds) if r]
-    if problems:
-        return Interpretation(text, regex_cmds, "regex" if regex_cmds else "none", latency, raw,
-                              [f"ungrounded: {r}" for r in problems])
+    cmds, fixes = repair(cmds, p)
+    notes += fixes
+    if cmds is None:
+        return Interpretation(original, regex_cmds, "regex" if regex_cmds else "none", latency, raw, notes)
+
+    if not cmds and regex_cmds:
+        return Interpretation(original, regex_cmds, "regex", latency, raw, notes + ["llm gave nothing usable"])
+    regex_target = next((c for c in regex_cmds if c["cmd"] == "retrieve"), None)
+    if regex_target and not any(c["cmd"] in ("retrieve", "location_hint", "abort") for c in cmds):
+        cmds = cmds + [dict(regex_target, region=_fix_region(regex_target.get("region"), p))]
+        notes.append("llm missed the target: added it from regex")
+    if regex_target and regex_target.get("region") and not (_AVOID_CUES.search(p) or _ROUTE_CUES.search(p)):
+        for c in cmds:
+            if c["cmd"] == "retrieve" and c["color"] == regex_target["color"] and not c.get("region"):
+                c["region"] = _fix_region(regex_target["region"], p)
+                notes.append(f"retrieve region {c['region']} filled in from regex")
 
     # Safety: the abort keywords always win, even if the model missed them.
     if any(c["cmd"] == "abort" for c in regex_cmds) and not any(c["cmd"] == "abort" for c in cmds):
-        return Interpretation(text, regex_cmds, "regex", latency, raw, ["abort keyword overrides llm"])
+        return Interpretation(original, regex_cmds, "regex", latency, raw, notes + ["abort keyword overrides llm"])
 
-    return Interpretation(text, cmds, "llm" if cmds else "none", latency, raw)
+    return Interpretation(original, cmds, "llm" if cmds else "none", latency, raw, notes)
