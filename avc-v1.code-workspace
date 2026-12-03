@@ -4,12 +4,12 @@
 			"path": "."
 		},
 		{
-			"name": "NDEF_Write",
-			"path": "NFC tags/NDEF_Write"
+			"name": "UnitNFC_3Reader_SDASwitch",
+			"path": "NFC tags/UnitNFC_3Reader_SDASwitch"
 		},
 		{
-			"name": "NDEF_Read",
-			"path": "NFC tags/NDEF_Read"
+			"name": "UnitNFC_NDEF_Continuous",
+			"path": "NFC tags/UnitNFC_NDEF_Continuous"
 		}
 	],
 	"settings": {}
