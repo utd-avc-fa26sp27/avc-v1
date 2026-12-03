@@ -3,8 +3,9 @@
     cd ~/avc && python3 nlp-pi/ptt_leader.py              # llama-server must be on :8081
     python3 nlp-pi/ptt_leader.py --device plughw:2,0 --model base.en
 
-Nothing is sent anywhere yet: commands are printed and logged (Appendix B) to
-logs/leader_<date>.jsonl with the transcript, timings and how they were interpreted.
+Commands are printed and logged (Appendix B) to logs/leader_<date>.jsonl with the
+transcript, timings and how they were interpreted. With --send they also go to the
+drone over MQTT (nlp-pi/link.py -> ESP32 -> Jetson's RemoteVoiceAdapter).
 """
 import argparse
 import json
@@ -80,6 +81,13 @@ def handle(pcm, args, log_file, clip_dir):
         print("  -> no command")
     print(f"  [{res.source}, interpret {entry['interpret_s']:.1f}s, total {total:.1f}s]"
           + (f"  notes: {'; '.join(res.notes)}" if res.notes else "") + "\n")
+    if args.sender is not None and res.commands:
+        try:
+            entry["sent"] = args.sender.send(res.commands)
+            print(f"  sent {len(entry['sent'])} packet(s) to the drone\n")
+        except Exception as e:  # noqa: BLE001 - never crash the leader's console
+            entry["send_error"] = repr(e)
+            print(f"  [SEND FAILED] {e}\n")
     log_file.write(json.dumps(entry) + "\n")
     log_file.flush()
 
@@ -90,7 +98,13 @@ def main():
     ap.add_argument("--model", default="base.en", help="Whisper model: base.en or small.en")
     ap.add_argument("--llm", default=DEFAULT_URL, help="llama-server URL")
     ap.add_argument("--timeout", type=float, default=15.0, help="seconds to wait for the LLM before regex fallback")
+    ap.add_argument("--send", action="store_true", help="send commands to the drone over MQTT")
+    ap.add_argument("--broker", default="localhost", help="MQTT broker (the Pi's own mosquitto)")
     args = ap.parse_args()
+    args.sender = None
+    if args.send:
+        from link import Sender
+        args.sender = Sender(args.broker)
 
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     clip_dir = os.path.join(root, "logs", "clips")
@@ -118,6 +132,7 @@ def main():
     fd = sys.stdin.fileno()
     old = termios.tcgetattr(fd)
     print(f"Whisper {args.model}, mic {args.device}, LLM {args.llm}. Log: {log_path}")
+    print("Sending to the drone over MQTT (" + args.broker + ")." if args.send else "Not sending (add --send).")
     print("HOLD SPACE and speak, RELEASE to interpret. 'q' quits.\n")
     last_space = 0.0
     try:
