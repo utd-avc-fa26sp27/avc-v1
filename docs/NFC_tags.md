@@ -139,10 +139,3 @@ M5Unit-NFC only builds for the ESP32, so `build_m5_ndef.py` compiles just its ND
 What's covered:
 - `test_nfc_logic`: tag type names, and `PresenceTracker`, including a model of the sketch loop that confirms a tag that stays in range is reported once, even with dropouts, and is reported again after it is removed and brought back
 - `test_ndef_decode`: real tag memory (the "Hello Drone!" NTAG215), UTF-8 text, language codes, URLs, multiple records, non-Well-known records and empty messages. It also checks that broken tags are rejected without crashing: truncated reads, records that claim to be longer than the message, unknown data, blank memory, and 5000 random buffers.
-
-# Troubleshooting
-- **`Unit NFC init FAILED - check wiring`** / **`no reader at 0x50`**: check SDA/SCL (they're easy to swap), check that the reader has 5V, and check the pin numbers in the `.ino`.
-- **A tag is never detected**: hold it flat against the reader and centered. Type 5 tags are found only after the NFC-A check misses, so they can take a moment longer.
-- **The same tag is reported over and over**: the connection is dropping out for longer than `REMOVE_AFTER_MISSES` checks. Raise that value or mount the tag closer to the reader.
-- **Garbled characters in the output**: set the serial monitor to 115200 baud.
-- **`#include "nfc_logic.h"` not found**: the sketch was built from outside `NFC tags/`, or the `-I../common` line in `platformio.ini` was removed.
