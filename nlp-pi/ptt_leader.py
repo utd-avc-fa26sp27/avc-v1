@@ -1,0 +1,159 @@
+"""Leader's Intent on the Pi: hold SPACE, speak, release -> Whisper -> LLM -> commands.
+
+    cd ~/avc && python3 nlp-pi/ptt_leader.py              # llama-server must be on :8081
+    python3 nlp-pi/ptt_leader.py --device plughw:2,0 --model base.en
+
+Nothing is sent anywhere yet: commands are printed and logged (Appendix B) to
+logs/leader_<date>.jsonl with the transcript, timings and how they were interpreted.
+"""
+import argparse
+import json
+import os
+import select
+import subprocess
+import sys
+import termios
+import threading
+import time
+import tty
+import wave
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from nlp.llm_intent import DEFAULT_URL, interpret  # noqa: E402
+
+CHUNK_BYTES = 1600          # 50 ms at 16 kHz, 16-bit mono
+RELEASE_TIMEOUT_S = 0.55    # no Space key-repeat for this long = released
+WHISPER = os.path.expanduser("~/whisper.cpp/build/bin/whisper-cli")
+MODELS = os.path.expanduser("~/whisper.cpp/models")
+# Biases Whisper toward the words the judges will use.
+PROMPT = ("Leader's intent for a drone. Retrieve the blue, red, yellow or black box, cube or die. "
+          "Avoid the northeast, northwest, southeast, southwest quarter of the field. "
+          "Return to the starting zone. Target has changed. Abort the mission.")
+
+
+def transcribe(path, model):
+    cmd = [WHISPER, "-m", os.path.join(MODELS, f"ggml-{model}.bin"), "-f", path, "-l", "en",
+           "-t", "4", "-nt", "-np", "-ac", "768", "--prompt", PROMPT]
+    out = subprocess.run(cmd, capture_output=True, text=True)
+    if out.returncode != 0:
+        raise RuntimeError(out.stderr.strip()[-200:])
+    return " ".join(out.stdout.split())
+
+
+def save_wav(path, pcm):
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes(pcm)
+
+
+def handle(pcm, args, log_file, clip_dir):
+    stamp = time.strftime("%H%M%S")
+    path = os.path.join(clip_dir, f"{stamp}.wav")
+    save_wav(path, pcm)
+    entry = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "clip": path, "audio_s": round(len(pcm) / 32000, 2)}
+
+    t0 = time.monotonic()
+    try:
+        text = transcribe(path, args.model)
+    except RuntimeError as e:
+        print(f"[whisper failed] {e}")
+        return
+    entry["stt_s"] = round(time.monotonic() - t0, 2)
+    entry["heard"] = text
+    print(f'heard ({entry["stt_s"]:.1f}s): "{text}"')
+    if not text or text.startswith("["):   # [BLANK_AUDIO] etc.
+        print("  (nothing heard)\n")
+        return
+
+    t1 = time.monotonic()
+    res = interpret(text, args.llm, args.timeout)
+    entry.update(interpret_s=round(time.monotonic() - t1, 2), source=res.source,
+                 commands=res.commands, notes=res.notes, llm_raw=res.llm_raw)
+    total = time.monotonic() - t0
+    entry["total_s"] = round(total, 2)
+    if res.commands:
+        for c in res.commands:
+            print("  ->", json.dumps(c))
+    else:
+        print("  -> no command")
+    print(f"  [{res.source}, interpret {entry['interpret_s']:.1f}s, total {total:.1f}s]"
+          + (f"  notes: {'; '.join(res.notes)}" if res.notes else "") + "\n")
+    log_file.write(json.dumps(entry) + "\n")
+    log_file.flush()
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--device", default="plughw:2,0", help="from `arecord -l` (IC800 webcam = card 2)")
+    ap.add_argument("--model", default="base.en", help="Whisper model: base.en or small.en")
+    ap.add_argument("--llm", default=DEFAULT_URL, help="llama-server URL")
+    ap.add_argument("--timeout", type=float, default=15.0, help="seconds to wait for the LLM before regex fallback")
+    args = ap.parse_args()
+
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    clip_dir = os.path.join(root, "logs", "clips")
+    os.makedirs(clip_dir, exist_ok=True)
+    log_path = os.path.join(root, "logs", time.strftime("leader_%Y-%m-%d.jsonl"))
+    log_file = open(log_path, "a")
+
+    rec = subprocess.Popen(["arecord", "-D", args.device, "-f", "S16_LE", "-r", "16000",
+                            "-c", "1", "-t", "raw", "-q"], stdout=subprocess.PIPE)
+    state = {"recording": False}
+    chunks = []
+    lock = threading.Lock()
+
+    def reader():
+        while True:
+            chunk = rec.stdout.read(CHUNK_BYTES)
+            if not chunk:
+                return
+            with lock:
+                if state["recording"]:
+                    chunks.append(chunk)
+
+    threading.Thread(target=reader, daemon=True).start()
+
+    fd = sys.stdin.fileno()
+    old = termios.tcgetattr(fd)
+    print(f"Whisper {args.model}, mic {args.device}, LLM {args.llm}. Log: {log_path}")
+    print("HOLD SPACE and speak, RELEASE to interpret. 'q' quits.\n")
+    last_space = 0.0
+    try:
+        tty.setcbreak(fd)
+        while True:
+            if select.select([sys.stdin], [], [], 0.05)[0]:
+                ch = sys.stdin.read(1)
+                if ch == " ":
+                    last_space = time.monotonic()
+                    if not state["recording"]:
+                        with lock:
+                            chunks.clear()
+                            state["recording"] = True
+                        sys.stdout.write("[REC] listening...\r")
+                        sys.stdout.flush()
+                elif ch.lower() == "q":
+                    break
+            if state["recording"] and time.monotonic() - last_space > RELEASE_TIMEOUT_S:
+                with lock:
+                    state["recording"] = False
+                    pcm = b"".join(chunks)
+                sys.stdout.write("                   \r")
+                if len(pcm) < CHUNK_BYTES * 4:
+                    print("[SKIP] too short")
+                    continue
+                handle(pcm, args, log_file, clip_dir)
+                # Drop Space presses that queued up while we were busy.
+                while select.select([sys.stdin], [], [], 0)[0]:
+                    sys.stdin.read(1)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+        rec.terminate()
+        log_file.close()
+
+
+if __name__ == "__main__":
+    main()
