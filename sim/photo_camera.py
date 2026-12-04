@@ -102,7 +102,8 @@ class Look:
 
 class SimulatedCamera:
     """flight: the simulated drone (anything with get_pose(now)).
-    cubes: [(CubeColor or color name, x, y), ...] on the field.
+    cubes: [(CubeColor or color name, x, y), ...] on the floor. The simulation
+        may replace this list (a cube picked up leaves the floor).
     home: (x, y) of the start zone's center (the "start" marker).
     model: a CubeModel, or None to use the true colors.
     view_radius: meters from the drone the camera can see.
@@ -117,7 +118,7 @@ class SimulatedCamera:
         self.photos_dir = photos_dir
         self.view_radius = view_radius
         self.log = log
-        self.looks = {}              # cube index -> its Look while the cube is in view
+        self.looks = {}              # (color, x, y) -> its Look while that cube is in view
         self.photo_counter = {}      # color -> how many photos of it were used (to rotate)
         self.last_look = None        # the newest Look, for the display
 
@@ -125,21 +126,25 @@ class SimulatedCamera:
         """What the camera sees right now, relative to the drone."""
         pose = self.flight.get_pose(now)
         sightings = []
-        for index in range(len(self.cubes)):
-            color, cube_x, cube_y = self.cubes[index]
+        in_view_now = set()
+        for color, cube_x, cube_y in self.cubes:
             color_name = getattr(color, "value", color)
             if not self.in_view(pose, cube_x, cube_y):
-                self.looks.pop(index, None)          # left the view: next visit is a new picture
                 continue
-            look = self.looks.get(index)
+            key = (color_name, cube_x, cube_y)
+            in_view_now.add(key)
+            look = self.looks.get(key)
             if look is None:
                 look = self.take_look(color_name, now)
-                self.looks[index] = look
+                self.looks[key] = look
             forward, left = self.relative(pose, cube_x, cube_y)
             for seen_color, confidence, box in look.found:
                 sightings.append({"kind": "cube", "color": seen_color, "forward": forward,
                                   "left": left, "down": pose.z - CUBE_TOP_M,
                                   "confidence": confidence, "timestamp": now})
+        for key in list(self.looks):
+            if key not in in_view_now:
+                del self.looks[key]              # left the view: next visit is a new picture
         if self.in_view(pose, self.home[0], self.home[1]):
             forward, left = self.relative(pose, self.home[0], self.home[1])
             sightings.append({"kind": "start_marker", "forward": forward, "left": left,
