@@ -26,3 +26,6 @@ Pi: nlp-pi/ptt_leader.py --send -> mosquitto, topic pi/data
 - The send buffer holds 8 messages. If it is full, the message is dropped and the
   serial log says `DROPPED`. The Pi sender spaces packets 0.3 s apart anyway.
 - The broker address is fixed in `secrets.h`. If the Pi's IP changes, update and reflash.
+
+`original/mqtt_i2c_bridge_original.ino` is the version Shane shared on Discord (Wi-Fi name and
+password redacted), kept for reference. Flash `mqtt_i2c_bridge/` instead.
