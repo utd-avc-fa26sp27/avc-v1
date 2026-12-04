@@ -5,6 +5,8 @@ Run from the repo root on the Jetson:
 
     python3 nlp-jetson/voice_link_demo.py                         # via ESP32 on I2C bus 1
     python3 nlp-jetson/voice_link_demo.py --source mqtt --broker 172.20.10.5   # Pi's broker directly
+    python3 nlp-jetson/voice_link_demo.py --listen-only          # no hub, no flight: just print
+                                                                 # what arrives (link test)
 
 Then on the Pi: python3 nlp-pi/ptt_leader.py --send, and say e.g.
     "Retrieve the red box and bring it back to the starting zone."
@@ -41,11 +43,24 @@ def main():
     ap.add_argument("--broker", default="172.20.10.5", help="Pi's MQTT broker (--source mqtt)")
     ap.add_argument("--bus", type=int, default=1, help="I2C bus (Jetson header pins 3/5 = bus 1)")
     ap.add_argument("--speed", type=float, default=1.0, help="simulated flight speed, m/s")
+    ap.add_argument("--listen-only", action="store_true",
+                    help="no hub and no flight code at all: print what arrives and what the hub would get")
     args = ap.parse_args()
 
     config = config_from_options(args)
     source = I2CSource(bus=args.bus, log=stamp) if args.source == "i2c" else MQTTSource(args.broker, log=stamp)
     voice = RemoteVoiceAdapter(source, field=to_field_config(config), log=stamp)
+
+    if args.listen_only:
+        stamp(f"LISTEN ONLY on {args.source} (no hub, nothing can move). Ctrl+C to stop.")
+        try:
+            while True:
+                for command in voice.get_commands(time.monotonic()):
+                    stamp(f"  hub would get: {command}")
+                time.sleep(0.1)
+        except KeyboardInterrupt:
+            stamp(f"stopped; {len(voice.received)} command(s) received")
+        return
 
     width, length = search_size(config)
     cubes = [(CubeColor.RED, 0.22 * width, 0.79 * length), (CubeColor.BLACK, 0.77 * width, 0.23 * length),

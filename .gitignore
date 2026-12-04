@@ -315,3 +315,6 @@ __marimo__/
 # Runtime output from team scripts
 logs/
 packets.txt
+
+# ESP32 Wi-Fi credentials
+nlp-esp32/**/secrets.h
