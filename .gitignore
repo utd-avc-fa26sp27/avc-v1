@@ -311,3 +311,7 @@ __marimo__/
 *.Identifier
 *.mp4
 .DS_Store
+
+# Runtime output from team scripts
+logs/
+packets.txt
