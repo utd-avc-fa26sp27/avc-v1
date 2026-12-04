@@ -14,6 +14,16 @@ Inside (the NLP code in nlp/, used as-is):
     field_geometry: spoken regions ("SW", "N", "NE_corner") -> field-frame
     rectangles (our answer to the Search contract's Q5).
 
+Two ways in:
+    hear(text)            a sentence (keyboard, speech-to-text): interpreted
+                          by the LLM, regex fallback
+    hear_commands(cmds)   commands that were ALREADY interpreted somewhere
+                          else, in the same {"cmd": ...} format. The BrainChip
+                          keyword path sends these over I2C (see
+                          i2c_voice_source.py), e.g. {"cmd": "abort", "stealth": false}.
+                          They skip the LLM but get the same translation,
+                          abort fast path, field lock, and logging.
+
 Why an adapter: interpret() WAITS for the LLM, up to 10 s. The hub ticks 10
 times a second and must never wait (or the emergency check freezes too). So
 whoever hears the leader (console, speech-to-text) calls hear(), which only
@@ -54,7 +64,7 @@ from command_center.types import CubeColor
 from nlp.field_geometry import avoid_rects, field_dims
 from nlp.intent import FieldConfig, Intent
 from nlp.languageInstructions import parse
-from nlp.llm_intent import DEFAULT_URL, UNITS, interpret
+from nlp.llm_intent import DEFAULT_URL, UNITS, Interpretation, interpret
 
 
 class VoiceAdapter:
@@ -112,7 +122,24 @@ class VoiceAdapter:
         if abort_sent:
             self.ready.put({"kind": "abort"})
             self.log("voice: heard " + repr(text) + " -> abort sent right away")
-        self.waiting.put((text, abort_sent))
+        self.waiting.put(("text", text, abort_sent))
+
+    def hear_commands(self, nlp_commands, source="packet"):
+        """Queue commands that were already interpreted (e.g. the BrainChip
+        keyword path over I2C). Returns at once.
+
+        nlp_commands: a list of dicts like {"cmd": "retrieve", "color": "red"}.
+        source: where they came from, for the log ("i2c", ...).
+        An abort is sent to the hub right here, like a spoken one.
+        """
+        abort_sent = False
+        for nlp_command in nlp_commands:
+            if isinstance(nlp_command, dict) and nlp_command.get("cmd") == "abort":
+                abort_sent = True
+        if abort_sent:
+            self.ready.put({"kind": "abort"})
+            self.log("voice: " + source + " packet -> abort sent right away")
+        self.waiting.put(("packet", (list(nlp_commands), source), abort_sent))
 
     def listen_to_console(self, prompt="> "):
         """Read sentences typed in the terminal on their own thread."""
@@ -138,8 +165,7 @@ class VoiceAdapter:
             item = self.waiting.get()
             if item is None:
                 return
-            text, abort_sent = item
-            self.understand(text, abort_sent)
+            self.handle(item)
 
     def understand_waiting(self):
         """Interpret every queued sentence now, on this thread. May wait."""
@@ -149,8 +175,29 @@ class VoiceAdapter:
             except queue.Empty:
                 return
             if item is not None:
-                text, abort_sent = item
-                self.understand(text, abort_sent)
+                self.handle(item)
+
+    def handle(self, item):
+        """One queued input: a sentence to interpret, or ready-made commands."""
+        kind, payload, abort_sent = item
+        if kind == "text":
+            self.understand(payload, abort_sent)
+        else:
+            nlp_commands, source = payload
+            self.understand_packet(nlp_commands, source, abort_sent)
+
+    def understand_packet(self, nlp_commands, source, abort_sent=False):
+        """Queue the hub commands for already-interpreted commands."""
+        valid, problems = check_packet(nlp_commands)
+        text = "[" + source + "] " + str(nlp_commands)
+        self.heard.append(Interpretation(text, valid, source if valid else "none", 0.0,
+                                         notes=problems))
+        commands, notes = self.translate(valid, abort_sent)
+        self.log("voice: " + source + " packet -> " + str(valid))
+        for note in problems + notes:
+            self.log("voice: " + note)
+        for command in commands:
+            self.ready.put(command)
 
     def understand(self, text, abort_sent=False):
         """Interpret one sentence and queue its hub commands. May take seconds.
@@ -238,6 +285,22 @@ class VoiceAdapter:
         self.field.length_m = new_field.length_m
         self.field.start_corner = new_field.start_corner
         return True
+
+
+def check_packet(nlp_commands):
+    """Split packet commands into (usable, problems). Packets come over a wire,
+    so anything malformed is logged and dropped instead of crashing the worker."""
+    known_colors = [color.value for color in CubeColor]
+    valid = []
+    problems = []
+    for nlp_command in nlp_commands:
+        if not isinstance(nlp_command, dict) or not isinstance(nlp_command.get("cmd"), str):
+            problems.append("ignored (not a command): " + repr(nlp_command))
+        elif nlp_command["cmd"] == "retrieve" and nlp_command.get("color") not in known_colors:
+            problems.append("ignored (unknown color): " + repr(nlp_command))
+        else:
+            valid.append(nlp_command)
+    return valid, problems
 
 
 def is_abort(text):
