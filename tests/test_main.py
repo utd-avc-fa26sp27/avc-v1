@@ -55,7 +55,7 @@ def test_summary_reports_the_outcome():
 
 def test_fast_mode_needs_the_scripted_leader(capsys):
     assert main(["--fast", "--voice", "keyboard", "--no-model"]) == 2
-    assert "only works with the scripted leader" in capsys.readouterr().out
+    assert "only work with the scripted leader" in capsys.readouterr().out
 
 
 def test_a_missing_board_explains_instead_of_crashing(capsys):

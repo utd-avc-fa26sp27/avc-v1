@@ -23,6 +23,11 @@ Run from the repo root:
     python main.py --llm                    # Ani's local model (llama-server) instead of regex
     python main.py --fast                   # simulated time: no waiting, done in seconds
 
+The display (the weekly demos' look, plus the camera's view):
+    python main.py --window                 # live window
+    python main.py --record mission.mp4     # backup video, rendered without waiting (needs ffmpeg)
+    python main.py --stills frames/shot     # a few PNG frames (slides, checking the look)
+
 Sentences to type with --voice keyboard:
     Retrieve the red box and bring it back to the starting zone.
     turn on
@@ -145,7 +150,8 @@ def run_real_time(mission, on_tick=None):
 
 
 def run_fast(mission, on_tick=None, step=0.1):
-    """Run in simulated time: no waiting (tests, quick checks, recording video)."""
+    """Run in simulated time: no waiting (tests, quick checks, recording video).
+    Returns the mission time it stopped at."""
     now = 0.0
     while mission.hub.state != State.FINISH and now < LIMIT_SECONDS:
         mission.say_scripted_lines(now, interpret_now=True)
@@ -154,6 +160,99 @@ def run_fast(mission, on_tick=None, step=0.1):
         if on_tick is not None and on_tick(mission, now) is False:
             break
         now = round(now + step, 6)
+    return now
+
+
+# -- the display ------------------------------------------------------------------
+
+
+def run_window(mission):
+    """Real time, with the live window (redrawn ~5 times a second)."""
+    import matplotlib.pyplot as plt
+
+    from sim.view import MissionView
+
+    plt.ion()
+    view = MissionView(plt, mission)
+    plt.show(block=False)
+    last_draw = [0.0]
+
+    def redraw(mission, now):
+        view.track()
+        if now - last_draw[0] >= 0.2:
+            last_draw[0] = now
+            view.draw(now)
+            plt.pause(0.001)
+
+    run_real_time(mission, on_tick=redraw)
+    view.draw(time.monotonic())
+    plt.ioff()
+    print("Close the window to exit.", flush=True)
+    plt.show()
+
+
+def record_video(mission, path, video_speed=2.0, fps=30):
+    """Render the scripted mission to an MP4, in simulated time (no waiting)."""
+    import os
+
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.animation import FFMpegWriter, writers
+
+    from sim.view import MissionView
+
+    if not writers.is_available("ffmpeg"):
+        print("Recording needs ffmpeg: sudo apt install ffmpeg (Mac: brew install ffmpeg).")
+        return False
+    view = MissionView(plt, mission)
+    temporary = path + ".partial.mp4"
+    writer = FFMpegWriter(fps=fps, codec="libx264", extra_args=["-pix_fmt", "yuv420p", "-crf", "20"])
+    writer.setup(view.figure, temporary, dpi=100)
+
+    def frame(mission, now):
+        view.track()
+        view.draw(now)
+        writer.grab_frame()
+
+    run_fast(mission, on_tick=frame, step=video_speed / fps)
+    for hold in range(fps * 3):          # hold the final picture for 3 seconds
+        writer.grab_frame()
+    writer.finish()
+    os.replace(temporary, path)
+    print("Saved " + path, flush=True)
+    return True
+
+
+def save_stills(mission, prefix, times):
+    """Save PNG frames at the given mission times, plus the final picture."""
+    import os
+
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    from sim.view import BG, MissionView
+
+    folder = os.path.dirname(prefix)
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    wanted = sorted(times)
+    view = MissionView(plt, mission)
+
+    def frame(mission, now):
+        view.track()
+        if wanted and now >= wanted[0]:
+            view.draw(now)
+            path = prefix + "_%05.1f.png" % wanted.pop(0)
+            view.figure.savefig(path, dpi=100, facecolor=BG)
+            print("Saved " + path, flush=True)
+
+    end = run_fast(mission, on_tick=frame)
+    path = prefix + "_final.png"
+    view.draw(end)
+    view.figure.savefig(path, dpi=100, facecolor=BG)
+    print("Saved " + path, flush=True)
 
 
 def available_serial_ports():
@@ -198,21 +297,37 @@ def make_parser():
     parser.add_argument("--speed", type=float, default=1.0, help="simulated drone speed, m/s")
     parser.add_argument("--fast", action="store_true",
                         help="simulated time: no waiting (only with --voice script)")
+    parser.add_argument("--window", action="store_true", help="show the live mission window")
+    parser.add_argument("--record", default="", metavar="FILE.mp4",
+                        help="render the scripted mission to a video (no waiting)")
+    parser.add_argument("--video-speed", type=float, default=2.0,
+                        help="the video plays this many times faster than real time")
+    parser.add_argument("--stills", default="", metavar="PREFIX",
+                        help="save PNG frames, e.g. frames/shot -> frames/shot_020.0.png")
+    parser.add_argument("--still-times", default="5,20,38,45",
+                        help="mission times (seconds) for --stills, comma-separated")
     return parser
 
 
 def main(argv=None):
     args = make_parser().parse_args(argv)
-    if args.fast and args.voice != "script":
-        print("--fast only works with the scripted leader (--voice script).")
+    simulated_time = args.fast or bool(args.record) or bool(args.stills)
+    if simulated_time and args.voice != "script":
+        print("--fast, --record and --stills only work with the scripted leader (--voice script).")
         return 2
     try:
-        mission = Mission(args, background_voice=not args.fast)
+        mission = Mission(args, background_voice=not simulated_time)
     except (OSError, ImportError) as error:    # a real board that isn't there (or a missing library)
         print(hardware_help(error, args))
         return 1
     try:
-        if args.fast:
+        if args.record:
+            if not record_video(mission, args.record, args.video_speed):
+                return 1
+        elif args.stills:
+            times = [float(value) for value in args.still_times.split(",") if value.strip()]
+            save_stills(mission, args.stills, times)
+        elif args.fast:
             run_fast(mission)
         else:
             try:
@@ -221,7 +336,10 @@ def main(argv=None):
                 print(hardware_help(error, args))
                 return 1
             print("Mission running. Ctrl+C to stop.\n", flush=True)
-            run_real_time(mission)
+            if args.window:
+                run_window(mission)
+            else:
+                run_real_time(mission)
     except KeyboardInterrupt:
         print("\nStopped by hand.")
     finally:
