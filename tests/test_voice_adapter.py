@@ -299,3 +299,81 @@ def test_spoken_abort_mid_mission_lands_the_drone():
     hub = fly_hub(voice, abort_at_ten_seconds)
     assert State.EMERGENCY_LAND in hub.state_history
     assert not hub.cube_retrieved
+
+
+# -- ready-made commands (BrainChip keyword path over I2C) ----------------------------
+
+
+def packet_adapter():
+    lines = []
+    adapter = VoiceAdapter(interpreter=FakeInterpreter({}), log=lines.append, background=False)
+    return adapter, lines
+
+
+def send_packets(adapter, *packets):
+    adapter.hear_commands(list(packets), source="i2c")
+    adapter.understand_waiting()
+    return adapter.get_commands(0.0)
+
+
+def test_packet_retrieve_becomes_a_target():
+    adapter, lines = packet_adapter()
+    commands = send_packets(adapter, {"cmd": "retrieve", "color": "red", "region": None})
+    assert commands == [{"kind": "target", "color": CubeColor.RED}]
+
+
+def test_packet_arm_becomes_start():
+    adapter, lines = packet_adapter()
+    assert send_packets(adapter, {"cmd": "arm"}) == [{"kind": "start"}]
+
+
+def test_packet_abort_skips_the_line_and_is_sent_once():
+    adapter, lines = packet_adapter()
+    adapter.hear_commands([{"cmd": "abort", "stealth": False}], source="i2c")
+    assert adapter.get_commands(0.0) == [{"kind": "abort"}]    # before any interpreting
+    adapter.understand_waiting()
+    assert adapter.get_commands(0.1) == []                     # not twice
+
+
+def test_packet_abort_jumps_ahead_of_a_slow_sentence():
+    release = threading.Event()
+    adapter = VoiceAdapter(interpreter=slow_interpreter(release, [{"cmd": "arm"}]),
+                           log=lambda line: None)
+    try:
+        adapter.hear("Keep out of the eastern half and fetch the blue die.")
+        adapter.hear_commands([{"cmd": "abort", "stealth": False}], source="i2c")
+        assert adapter.get_commands(0.0) == [{"kind": "abort"}]
+    finally:
+        release.set()
+        adapter.close()
+
+
+def test_unknown_keyword_is_logged_not_sent():
+    adapter, lines = packet_adapter()
+    assert send_packets(adapter, {"cmd": "kws", "word": "left"}) == []
+    assert any("not sent" in line and "left" in line for line in lines)
+
+
+def test_malformed_packets_are_dropped_not_crashing():
+    adapter, lines = packet_adapter()
+    commands = send_packets(adapter, "garbage", {"no_cmd": 1},
+                            {"cmd": "retrieve", "color": "green"},
+                            {"cmd": "arm"})
+    assert commands == [{"kind": "start"}]                     # the good one still works
+    assert sum("ignored" in line for line in lines) == 3
+
+
+def test_packets_are_logged_with_their_source():
+    adapter, lines = packet_adapter()
+    send_packets(adapter, {"cmd": "arm"})
+    assert any("i2c packet" in line for line in lines)
+    assert adapter.heard[-1].source == "i2c"
+
+
+def test_packet_and_sentence_mix_in_order():
+    adapter, lines = make_adapter({"get blue": [{"cmd": "retrieve", "color": "blue", "region": None}]})
+    adapter.hear("get blue")
+    adapter.hear_commands([{"cmd": "arm"}], source="i2c")
+    adapter.understand_waiting()
+    assert adapter.get_commands(0.0) == [{"kind": "target", "color": CubeColor.BLUE},
+                                         {"kind": "start"}]
