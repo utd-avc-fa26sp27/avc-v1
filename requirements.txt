@@ -2,3 +2,20 @@ pytest>=8
 matplotlib>=3.8,<3.11
 pyserial
 ultralytics
+
+# MAVLink (movement, positioning)
+pymavlink
+
+# Jetson I2C receiver
+smbus2
+
+# HEIC photo conversion for training
+pillow-heif
+
+# Imported directly (also installed by ultralytics)
+numpy
+opencv-python
+pillow
+torch
+
+# pyzed installs with the ZED SDK's Python API installer
