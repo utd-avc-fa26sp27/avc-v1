@@ -1,0 +1,7 @@
+# Raspberry Pi
+
+paho-mqtt
+tensorflow
+akida
+cnn2snn
+akida-models
