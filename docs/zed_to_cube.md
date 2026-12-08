@@ -1,7 +1,7 @@
 ## zed_to_cube.py
 
 > [!Note]
-> This functionality has been merged with movement.py
+> This functionality has been merged with movement.py - no longer necessary to use this (do NOT use at same time as movement.py)
 
 Feeds visual odometry from the ZED camera into the Cube flight controller so the drone can hold position without GPS.
 
