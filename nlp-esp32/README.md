@@ -6,7 +6,7 @@ Carries Leader's Intent commands from the ground Pi to the Jetson:
 Pi: nlp-pi/ptt_leader.py --send -> mosquitto, topic pi/data
   -> ESP32 (this sketch, Wi-Fi) -> I2C target 0x08 (SDA 21, SCL 22)
   -> Jetson I2C bus 1 (header pin 3 SDA, pin 5 SCL, plus GND)
-  -> command_center/adapters/remote_voice_adapter.py (I2CSource)
+  -> command_center/adapters/i2c_voice_source.py -> VoiceAdapter.hear_commands() -> hub
 ```
 
 ## Flash

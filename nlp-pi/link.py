@@ -6,8 +6,9 @@ bridge forwards to the Jetson (same topic as kws_server.py):
     {"seq":1733260000123,"n":0,"of":2,"cmd":"avoid_region","region":"SW"}
 
 seq = one id per sentence (milliseconds since 1970, so it stays unique if the
-Pi restarts), n/of = place in the sentence. The drone side
-(command_center/adapters/remote_voice_adapter.py) drops repeats by (seq, n).
+Pi restarts), n/of = place in the sentence. On the Jetson,
+command_center/adapters/i2c_voice_source.py reads each packet and hands it to
+VoiceAdapter.hear_commands(), which ignores seq/n/of.
 Packets must fit the ESP32's 128-byte I2C buffer. An abort is always sent first.
 """
 import json

@@ -5,7 +5,7 @@
 
 Commands are printed and logged (Appendix B) to logs/leader_<date>.jsonl with the
 transcript, timings and how they were interpreted. With --send they also go to the
-drone over MQTT (nlp-pi/link.py -> ESP32 -> Jetson's RemoteVoiceAdapter).
+drone over MQTT (nlp-pi/link.py -> ESP32 -> Jetson's I2cVoiceSource).
 """
 import argparse
 import json

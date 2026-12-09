@@ -3,7 +3,7 @@
 //
 // Each message is padded to I2C_MSG_LEN bytes and queued in the I2C send buffer.
 // The Jetson reads I2C_MSG_LEN bytes at a time (command_center/adapters/
-// remote_voice_adapter.py I2CSource, or nlp-jetson/jetson_i2c_rx.py); a read
+// i2c_voice_source.py via nlp-jetson/jetson_i2c_rx.py); a read
 // takes the message out of the buffer, so each one is delivered once.
 // Messages longer than I2C_MSG_LEN - 1 bytes are cut off (and their JSON breaks).
 //
