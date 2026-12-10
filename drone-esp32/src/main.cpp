@@ -23,6 +23,7 @@
 
 #include <Arduino.h>
 #include <ESP32Servo.h>
+#include <ESPmDNS.h>
 #include <PubSubClient.h>
 #include <WiFi.h>
 #include <Wire.h>
@@ -42,6 +43,9 @@ static const int RESPONSE_DELAY_MS = 750;   // let the claw move before replying
 static const uint16_t MQTT_PORT = 1883;
 static const char *MQTT_TOPIC = "pi/data";
 static const char *MQTT_CLIENT_ID = "drone-esp32";
+static const char *STATUS_TOPIC = "drone/status";   // "online", or "offline" (broker sends it if we drop)
+static const char *CLAW_TOPIC = "drone/claw";       // "opened" / "closed" after every move
+static const char *PI_HOSTNAME = "wormpi-desktop";  // the Pi, found by name (mDNS); MQTT_SERVER is the fallback
 #define I2C_SLAVE_ADDR   0x08
 #define I2C_SDA_PIN      21
 #define I2C_SCL_PIN      22
@@ -62,6 +66,7 @@ static WiFiClient wifiClient;
 static PubSubClient mqtt(wifiClient);
 static unsigned long lastMqttAttempt = 0;
 static bool wifiWasUp = false;
+static IPAddress brokerIp;          // from mDNS; empty until found
 
 // ---------------------------------------------------------------- claw
 
@@ -76,16 +81,25 @@ static void reply(const char *text) {
     pktOut.sendPacket();
 }
 
+/** Tell the Pi where the claw is (shown on the presenter's console). */
+static void reportClaw(const char *state) {
+    if (mqtt.connected()) {
+        mqtt.publish(CLAW_TOPIC, state, true);
+    }
+}
+
 /** A command from the Jetson over serial (unchanged from claw-driver). */
 static void processCommand(String command) {
     if (command.equals("open")) {
         claw.writeMicroseconds(FULL_OPEN_US);
         delay(RESPONSE_DELAY_MS);
         reply("claw_opened");
+        reportClaw("opened");
     } else if (command.equals("close")) {
         claw.writeMicroseconds(FULL_CLOSE_US);
         delay(RESPONSE_DELAY_MS);
         reply("claw_closed");
+        reportClaw("closed");
     } else if (command.startsWith("set_position")) {
         float val = command.substring(command.indexOf(' ')).toFloat();
         setClawPosition(val);
@@ -119,10 +133,12 @@ static void onMqttMessage(char *topic, byte *payload, unsigned int length) {
         if (hasField(text, "action", "open")) {
             claw.writeMicroseconds(FULL_OPEN_US);
             reply("claw_opened");
+            reportClaw("opened");
             LOG("voice: claw OPEN\n");
         } else if (hasField(text, "action", "close")) {
             claw.writeMicroseconds(FULL_CLOSE_US);
             reply("claw_closed");
+            reportClaw("closed");
             LOG("voice: claw CLOSE\n");
         }
     }
@@ -152,11 +168,29 @@ static void serviceNetwork() {
         return;
     }
     lastMqttAttempt = now;
-    if (mqtt.connect(MQTT_CLIENT_ID)) {
+
+    // Find the Pi by name, so a new hotspot address doesn't break the link.
+    if (brokerIp == IPAddress()) {
+        IPAddress found = MDNS.queryHost(PI_HOSTNAME, 1000);
+        if (found != IPAddress()) {
+            brokerIp = found;
+            LOG("mdns: %s.local is %s\n", PI_HOSTNAME, found.toString().c_str());
+        }
+    }
+    if (brokerIp != IPAddress()) {
+        mqtt.setServer(brokerIp, MQTT_PORT);
+    } else {
+        mqtt.setServer(MQTT_SERVER, MQTT_PORT);
+    }
+
+    // Last will: the broker announces "offline" for us if we drop off.
+    if (mqtt.connect(MQTT_CLIENT_ID, STATUS_TOPIC, 1, true, "offline")) {
         mqtt.subscribe(MQTT_TOPIC, 1);
-        LOG("mqtt: connected to %s, subscribed to %s\n", MQTT_SERVER, MQTT_TOPIC);
+        mqtt.publish(STATUS_TOPIC, "online", true);
+        LOG("mqtt: connected, subscribed to %s\n", MQTT_TOPIC);
     } else {
         LOG("mqtt: connect failed, rc=%d (retry in 3 s)\n", mqtt.state());
+        brokerIp = IPAddress();   // look the Pi up again next time
     }
 }
 
@@ -179,6 +213,7 @@ void setup() {
     WiFi.setAutoReconnect(true);
     WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
     WiFi.setTxPower(WIFI_POWER_11dBm);   // as in the bridge sketch
+    MDNS.begin("drone-esp32");
 
     mqtt.setServer(MQTT_SERVER, MQTT_PORT);
     mqtt.setCallback(onMqttMessage);

@@ -10,6 +10,7 @@ drone over MQTT (nlp-pi/link.py -> ESP32 -> Jetson's I2cVoiceSource).
 import argparse
 import json
 import os
+import re
 import select
 import subprocess
 import sys
@@ -30,6 +31,43 @@ MODELS = os.path.expanduser("~/whisper.cpp/models")
 PROMPT = ("Leader's intent for a drone. Retrieve the blue, red, yellow or black box, cube or die. "
           "Avoid the northeast, northwest, southeast, southwest quarter of the field. "
           "Return to the starting zone. Target has changed. Abort the mission.")
+
+
+def find_mic(preferred="IC800"):
+    """ALSA device of the webcam mic (card numbers change with USB order)."""
+    out = subprocess.run(["arecord", "-l"], capture_output=True, text=True).stdout
+    cards = re.findall(r"^card (\d+): .*?\[(.*?)\]", out, flags=re.M)
+    for number, name in cards:
+        if preferred.lower() in name.lower():
+            return f"plughw:{number},0"
+    usb = [n for n, name in cards if "hdmi" not in name.lower()]
+    return f"plughw:{usb[0]},0" if usb else None
+
+
+def warm_up(url):
+    """One throwaway LLM call, so the leader's first real command isn't the slow one."""
+    from nlp.llm_intent import ask_llm
+    t = time.monotonic()
+    try:
+        ask_llm("Keep out of the eastern half and fetch the blue die.", url, 60)
+        return time.monotonic() - t
+    except Exception:  # noqa: BLE001 - no LLM: regex still works
+        return None
+
+
+def watch_drone(client):
+    """Print what the drone's ESP32 reports (drone/status, drone/claw)."""
+    def on_message(c, userdata, msg):
+        text = msg.payload.decode(errors="replace")
+        if msg.topic == "drone/status":
+            mark = "ONLINE" if text == "online" else "OFFLINE"
+            print(f"\r  [drone] {mark}                    ")
+        elif msg.topic == "drone/claw":
+            print(f"\r  [drone] claw {text.upper()} \u2713              ")
+    topics = [("drone/status", 1), ("drone/claw", 1)]
+    client.on_message = on_message
+    client.on_connect = lambda c, userdata, flags, rc: c.subscribe(topics)   # also after reconnects
+    client.subscribe(topics)
 
 
 def transcribe(path, model):
@@ -94,7 +132,7 @@ def handle(pcm, args, log_file, clip_dir):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--device", default="plughw:2,0", help="from `arecord -l` (IC800 webcam = card 2)")
+    ap.add_argument("--device", default=None, help="ALSA mic, e.g. plughw:2,0 (default: find the IC800 webcam)")
     ap.add_argument("--model", default="base.en", help="Whisper model: base.en or small.en")
     ap.add_argument("--llm", default=DEFAULT_URL, help="llama-server URL")
     ap.add_argument("--timeout", type=float, default=15.0, help="seconds to wait for the LLM before regex fallback")
@@ -105,6 +143,14 @@ def main():
     if args.send:
         from link import Sender
         args.sender = Sender(args.broker)
+        watch_drone(args.sender.client)
+    if args.device is None:
+        args.device = find_mic()
+        if args.device is None:
+            sys.exit("No USB microphone found (arecord -l). Plug in the webcam and run again.")
+    print("Warming up the language model...", flush=True)
+    secs = warm_up(args.llm)
+    print(f"  ready ({secs:.1f} s)" if secs is not None else "  LLM not running: simple commands still work (regex)")
 
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     clip_dir = os.path.join(root, "logs", "clips")
