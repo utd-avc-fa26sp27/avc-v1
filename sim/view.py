@@ -307,11 +307,13 @@ class MissionView:
         world = mission.world
         args = mission.args
         voice = {"script": "scripted leader", "keyboard": "typed by you",
-                 "i2c": "REAL BrainChip (I2C) + keyboard"}[args.voice]
+                 "i2c": "REAL BrainChip (I2C) + keyboard",
+                 "mqtt": "REAL leader's voice (Pi, Wi-Fi) + keyboard"}.get(args.voice, args.voice)
         camera = ("Isaac's model on real photos" if world.camera_view.model is not None
                   else "true colors (model off)")
-        claw = "REAL claw " + args.claw if args.claw else "simulated board"
-        nfc = "REAL reader " + args.nfc if args.nfc else "simulated reader"
+        drone_board = getattr(args, "drone_board", "")
+        claw = ("REAL claw " + (drone_board or args.claw)) if (drone_board or args.claw) else "simulated board"
+        nfc = ("REAL reader " + (drone_board or args.nfc)) if (drone_board or args.nfc) else "simulated reader"
         return [
             "Real code: hub, Search, NLP, camera / claw / NFC adapters",
             "Voice: %s   Camera: %s" % (voice, camera),
