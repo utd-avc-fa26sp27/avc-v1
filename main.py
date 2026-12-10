@@ -17,6 +17,7 @@ Run from the repo root:
     python main.py                          # whole mission, scripted leader, all simulated
     python main.py --voice keyboard         # type the leader's sentences yourself
     python main.py --voice i2c              # BrainChip keyword path over I2C (Jetson) + keyboard
+    python main.py --voice mqtt             # the leader's voice from the Pi over Wi-Fi + keyboard
     python main.py --claw /dev/ttyUSB0      # the REAL claw closes when the drone picks up
     python main.py --nfc /dev/ttyUSB1       # the REAL NFC reader
     python main.py --voice i2c --drone-board /dev/ttyUSB0 --window
@@ -45,6 +46,7 @@ import sys
 import time
 
 from command_center.adapters.i2c_voice_source import I2cVoiceSource
+from command_center.adapters.mqtt_voice_source import MqttVoiceSource
 from command_center.hub import Hub, State, run
 from command_center.mission_config import add_config_options, config_from_options, describe
 from command_center.mission_setup import build_search, build_voice
@@ -102,7 +104,10 @@ class Mission:
         if self.args.voice == "i2c":          # hardware first: fail before prompting
             self.i2c = I2cVoiceSource(self.voice, log=self.log)
             self.i2c.start()
-        if self.args.voice in ("keyboard", "i2c"):
+        if self.args.voice == "mqtt":         # the Pi's voice over Wi-Fi
+            self.i2c = MqttVoiceSource(self.voice, host=self.args.broker, log=self.log)
+            self.i2c.start()
+        if self.args.voice in ("keyboard", "i2c", "mqtt"):
             print("Type the leader's sentences here (Enter after each).", flush=True)
             self.voice.listen_to_console()
 
@@ -114,6 +119,17 @@ class Mission:
             self.next_line = self.next_line + 1
             if interpret_now:
                 self.voice.understand_waiting()
+
+    def release_at_finish(self):
+        """Demo: open the real claw once the drone has landed at the start with the cube."""
+        if not getattr(self.args, "release_at_finish", False) or not self.hub.cube_retrieved:
+            return
+        claw = self.world.claw
+        now = time.monotonic()
+        claw.send_open(now)
+        while claw.get_state(time.monotonic()) == "MOVING" and time.monotonic() - now < 3:
+            time.sleep(0.05)
+        self.log("claw: released the cube at the start zone (" + claw.get_state(time.monotonic()) + ")")
 
     def close(self):
         if self.i2c is not None:
@@ -149,6 +165,7 @@ def run_real_time(mission, on_tick=None):
             on_tick(mission, now)
 
     run(mission.hub, on_tick=each_tick)
+    mission.release_at_finish()
 
 
 def run_fast(mission, on_tick=None, step=0.1):
@@ -286,7 +303,11 @@ def hardware_help(error, args):
 def make_parser():
     parser = argparse.ArgumentParser(description="Run the drone mission (simulated flight).")
     add_config_options(parser)
-    parser.add_argument("--voice", choices=["script", "keyboard", "i2c"], default="script",
+    parser.add_argument("--broker", default="wormpi-desktop.local,172.20.10.5", metavar="HOSTS",
+                        help="the Pi's MQTT broker for --voice mqtt; comma-separated, tried in order")
+    parser.add_argument("--release-at-finish", action="store_true",
+                        help="open the real claw after landing at the start (drops the cube; demo)")
+    parser.add_argument("--voice", choices=["script", "keyboard", "i2c", "mqtt"], default="script",
                         help="where the leader's commands come from (default: the demo script)")
     parser.add_argument("--llm", nargs="?", const=DEFAULT_URL, default="", metavar="URL",
                         help="use Ani's local model (llama-server) instead of the regex parser")
