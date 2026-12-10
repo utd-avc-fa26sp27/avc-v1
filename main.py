@@ -153,18 +153,32 @@ class Mission:
         return "\n".join(lines)
 
 
-def run_real_time(mission, on_tick=None):
-    """Run at real speed (10 ticks a second), like the drone would.
-    Call mission.start_inputs() first (keyboard / I2C listening)."""
-    launched_at = time.monotonic()
+def run_real_time(mission, on_tick=None, step=0.1, ticks_per_second=10):
+    """Run paced to real time, 10 ticks a second, like the drone would.
 
-    def each_tick(hub, now):
-        mission.say_scripted_lines(now - launched_at, interpret_now=False)
-        mission.world.update(now)
+    Fixed-step clock: every tick moves the simulation (drone, camera, Search) forward
+    by exactly `step` seconds, however long the tick took on the wall clock. If the
+    computer falls behind (window redraws, Whisper or the LLM busy on a Pi), the
+    mission runs in slow motion for a moment instead of jumping ahead, so the camera
+    never skips past a die between looks. (With a wall-clock step, ~1 tick a second
+    made the simulated drone fly past every die.) Pacing never catches up.
+    Call mission.start_inputs() first (keyboard / I2C / MQTT listening)."""
+    period = 1.0 / ticks_per_second
+    sim_now = 0.0
+    next_wall = time.monotonic()
+    while mission.hub.state != State.FINISH:
+        mission.say_scripted_lines(sim_now, interpret_now=False)
+        mission.hub.tick(sim_now)
+        mission.world.update(sim_now)
         if on_tick is not None:
-            on_tick(mission, now)
-
-    run(mission.hub, on_tick=each_tick)
+            on_tick(mission, sim_now)
+        sim_now = round(sim_now + step, 6)
+        next_wall = next_wall + period
+        delay = next_wall - time.monotonic()
+        if delay > 0:
+            time.sleep(delay)
+        else:
+            next_wall = time.monotonic()      # behind: carry on, don't try to catch up
     mission.release_at_finish()
 
 
@@ -197,9 +211,10 @@ def run_window(mission):
     last_draw = [0.0]
 
     def redraw(mission, now):
-        view.track()
-        if now - last_draw[0] >= 0.2:
-            last_draw[0] = now
+        view.track()                              # every tick: the trail stays smooth
+        wall = time.monotonic()
+        if wall - last_draw[0] >= 0.25:           # redraw ~4 times a second (wall clock)
+            last_draw[0] = wall
             view.draw(now)
             plt.pause(0.001)
 
