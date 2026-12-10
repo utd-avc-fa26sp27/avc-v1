@@ -51,8 +51,11 @@ constexpr uint32_t I2C_FREQ         = 350000;
 constexpr uint32_t READ_INTERVAL_MS = 200;
 
 constexpr int SERVO_PIN     = 17;
-constexpr int FULL_OPEN_US  = 500;
-constexpr int FULL_CLOSE_US = 2500;
+// Calibrated limits from Hudson's claw-driver (claw/claw-driver/src/main.cpp). Lower = more
+// open. The demo sketch's 500/2500 us drove the servo past the claw's travel and strained
+// the frame. attach() below also clamps every command to this range.
+constexpr int FULL_OPEN_US  = 825;
+constexpr int FULL_CLOSE_US = 1700;
 
 constexpr bool TAGS_CONTROL_CLAW = true;       // false = NFC is read-only
 
