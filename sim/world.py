@@ -59,7 +59,7 @@ class SimWorld:
     """
 
     def __init__(self, config, cubes, model=None, claw_port=None, nfc_port=None,
-                 nfc_message="DELIVER TO START", flight_speed=1.0, log=print):
+                 nfc_message="DELIVER TO START", flight_speed=1.0, log=print, drone_port=None):
         self.config = config
         self.log = log
         self.now = 0.0
@@ -72,7 +72,19 @@ class SimWorld:
                                            home_position(config), model=model, log=log)
         self.camera = CameraAdapter(self.camera_view, self.drone, log=log)
 
-        if claw_port:
+        self.drone_board = None
+        if drone_port:
+            # One ESP32 for claw + NFC + voice (drone-esp32/): one port, shared.
+            from command_center.adapters.drone_board import DroneBoard, TextClawAdapter
+            log("drone board: opening " + drone_port + " (claw + NFC; the ESP32 reboots, ~2 s)")
+            self.drone_board = DroneBoard.open(drone_port)
+            self.claw_board = None
+            self.claw = TextClawAdapter(self.drone_board.view())
+            self.claw_label = "real claw (drone board) on " + drone_port
+            self.nfc_board = None
+            self.payload = PayloadAdapter(self.drone_board.view(), log=log)
+            self.nfc_label = "real NFC (drone board) on " + drone_port
+        elif claw_port:
             log("claw: opening the REAL claw on " + claw_port + " (the ESP32 reboots, ~2 s)")
             self.claw_board = None
             self.claw = ClawAdapter.open(claw_port)
@@ -82,7 +94,9 @@ class SimWorld:
             self.claw = ClawAdapter(self.claw_board)
             self.claw_label = "claw adapter -> simulated ESP32"
 
-        if nfc_port:
+        if drone_port:
+            pass                                  # NFC set up with the drone board above
+        elif nfc_port:
             log("NFC: opening the REAL reader on " + nfc_port)
             self.nfc_board = None
             self.payload = PayloadAdapter.open(nfc_port, log=log)
@@ -124,6 +138,9 @@ class SimWorld:
             self.carried.y = self.drone.y
 
     def close(self):
+        if self.drone_board is not None:
+            self.drone_board.close()
+            return
         if self.claw_board is None:
             self.claw.close()
         if self.nfc_board is None:

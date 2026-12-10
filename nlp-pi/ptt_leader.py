@@ -64,7 +64,9 @@ def watch_drone(client):
             print(f"\r  [drone] {mark}                    ")
         elif msg.topic == "drone/claw":
             print(f"\r  [drone] claw {text.upper()} \u2713              ")
-    topics = [("drone/status", 1), ("drone/claw", 1)]
+        elif msg.topic == "drone/nfc":
+            print(f"\r  [drone] NFC message: {text}              ")
+    topics = [("drone/status", 1), ("drone/claw", 1), ("drone/nfc", 1)]
     client.on_message = on_message
     client.on_connect = lambda c, userdata, flags, rc: c.subscribe(topics)   # also after reconnects
     client.subscribe(topics)

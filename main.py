@@ -19,6 +19,8 @@ Run from the repo root:
     python main.py --voice i2c              # BrainChip keyword path over I2C (Jetson) + keyboard
     python main.py --claw /dev/ttyUSB0      # the REAL claw closes when the drone picks up
     python main.py --nfc /dev/ttyUSB1       # the REAL NFC reader
+    python main.py --voice i2c --drone-board /dev/ttyUSB0 --window
+                                            # ONE drone ESP32: real claw + NFC + voice (drone-esp32/)
     python main.py --config config/changed.json --start-corner NE
     python main.py --llm                    # Ani's local model (llama-server) instead of regex
     python main.py --fast                   # simulated time: no waiting, done in seconds
@@ -79,7 +81,7 @@ class Mission:
 
         model = None if args.no_model else load_cube_model(log=self.log)
         self.world = SimWorld(self.config, place_cubes(self.config), model=model,
-                              claw_port=args.claw, nfc_port=args.nfc,
+                              claw_port=args.claw, nfc_port=args.nfc, drone_port=args.drone_board,
                               flight_speed=args.speed, log=self.log)
 
         interpreter = None if args.llm else regex_only
@@ -290,6 +292,8 @@ def make_parser():
                         help="use Ani's local model (llama-server) instead of the regex parser")
     parser.add_argument("--claw", default="", metavar="PORT",
                         help="REAL claw ESP32 serial port, e.g. /dev/ttyUSB0")
+    parser.add_argument("--drone-board", default="", metavar="PORT",
+                        help="the ONE drone ESP32 for claw + NFC + voice (drone-esp32/), e.g. /dev/ttyUSB0")
     parser.add_argument("--nfc", default="", metavar="PORT",
                         help="REAL NFC reader ESP32 serial port, e.g. /dev/ttyUSB1")
     parser.add_argument("--no-model", action="store_true",

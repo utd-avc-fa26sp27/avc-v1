@@ -1,6 +1,6 @@
 #!/bin/bash
 # Jetson side of the voice demo: James's simulated mission (main.py) with the
-# leader's voice arriving over I2C and the REAL claw on the drone ESP32.
+# leader's voice arriving over I2C, and the REAL claw + NFC on the drone ESP32 (drone-esp32/).
 #
 #   ./nlp-jetson/start_demo.sh                 # find the ESP32's port, open the window
 #   ./nlp-jetson/start_demo.sh /dev/ttyUSB1    # pick the port yourself
@@ -19,7 +19,7 @@ fi
 if [ -z "$PORT" ]; then
     warn "no ESP32 serial port found: plug the drone ESP32's USB into the Jetson"; exit 1
 fi
-ok "claw (drone ESP32) on $PORT"
+ok "drone ESP32 (claw + NFC) on $PORT"
 
 SUDO=""
 if [ ! -w /dev/i2c-1 ]; then
@@ -35,4 +35,4 @@ echo "  Opening the claw port resets the ESP32: it rejoins Wi-Fi in a few second
 echo "  On the Pi: double-click 'AVC Voice Demo' (or nlp-pi/start_demo.sh)."
 echo "  Say \"retrieve the red box\", then \"turn on\"; the real claw closes at pickup."
 echo
-exec $SUDO python3 main.py --voice i2c --claw "$PORT" --window "$@"
+exec $SUDO python3 main.py --voice i2c --drone-board "$PORT" --window "$@"

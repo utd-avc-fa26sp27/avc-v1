@@ -1,40 +1,39 @@
-# drone-esp32: claw + Leader's Intent link on one board
+# drone-esp32: claw + 3x NFC + Leader's Intent voice link on one board
 
-Replaces two ESP32s: the claw driver (`claw/claw-driver`) and the MQTT->I2C bridge
-(`nlp-esp32`). Same pins and protocols as both, so nothing on the Jetson changes.
+The drone's claw + NFC ESP32 (servo gripper + 3x M5Stack Unit NFC U216), with the
+voice link from the ground Pi merged in. Replaces the separate MQTT->I2C bridge.
 
 ```
 Pi: ptt_leader.py --send --(Wi-Fi, MQTT pi/data)--> drone-esp32
-      "open/close the claw" -> servo moves right here
-      every message         -> I2C target 0x08 -> Jetson (i2c_voice_source.py -> hub)
-Jetson ClawAdapter --(USB serial, packet protocol, 9600)--> drone-esp32 -> servo (as before)
+      "open/close the claw"  -> servo moves right here
+      every voice message    -> I2C target 0x08 (Wire1) -> Jetson i2c_voice_source.py -> hub
+drone-esp32 --> Pi: drone/status (online/offline), drone/claw, drone/nfc (tag text for the leader)
+Jetson main.py --drone-board PORT <--(USB serial, text, 115200)--> claw commands + NFC lines
 ```
 
 ## Wiring
 
 | ESP32 pin | Goes to |
 |-----------|---------|
-| GPIO16    | claw servo signal (servo power from the drone's 5-6 V rail, common ground) |
-| GPIO21    | Jetson header pin 3 (I2C SDA) |
+| GPIO17    | claw servo signal (servo power from its own 5-6 V supply, common ground) |
+| GPIO23    | SCL of all three NFC units |
+| GPIO19 / GPIO18 / GPIO5 | SDA of the TOP / LEFT / RIGHT NFC unit |
+| GPIO21    | Jetson header pin 3 (I2C SDA) - voice messages |
 | GPIO22    | Jetson header pin 5 (I2C SCL) |
-| GND       | Jetson GND (pin 6) and servo ground |
-| USB       | Jetson USB: claw serial link + power |
+| GND       | Jetson GND (pin 6), servo ground, NFC ground |
+| USB       | Jetson USB: claw/NFC serial (115200) + power |
 
 ## Build and flash
 
-1. `cp include/secrets.h.example include/secrets.h` and fill in the Wi-Fi name, password
-   (2.4 GHz only: iPhone -> Personal Hotspot -> Maximize Compatibility) and the Pi's IP.
-   `secrets.h` is git-ignored: never commit it.
-2. With PlatformIO: `pio run -t upload` from this folder (or the VS Code PlatformIO button).
+1. `cp include/secrets.h.example include/secrets.h`, fill in the Wi-Fi name, password
+   (2.4 GHz only: iPhone -> Personal Hotspot -> Maximize Compatibility) and the Pi's IP
+   (fallback; the board looks for `wormpi-desktop.local` first). Never commit secrets.h.
+2. `pio run -t upload` from this folder (PlatformIO). Uses the huge_app partition (3 MB).
+3. `pio device monitor` (115200): NFC readers ready, `Wi-Fi: connected`,
+   `Voice: connected to the Pi (MQTT)`. Type `status` for claw, readers, Wi-Fi, MQTT.
 
-Bench test with a serial monitor: set `DEBUG_LOG 1` in `src/main.cpp`, reflash,
-`pio device monitor`. Set it back to 0 for flight (logs share the Jetson's serial line).
+## Serial commands (unchanged)
 
-## Behavior
-
-- The claw starts CLOSED on boot (as claw-driver) and works over serial immediately;
-  Wi-Fi and MQTT connect in the background and reconnect by themselves.
-- Voice `{"cmd":"claw","action":"open"|"close"}` moves the claw at once and sends a
-  `claw_opened`/`claw_closed` packet on serial (ClawAdapter ignores unrequested replies).
-- Every MQTT message is also queued for the Jetson over I2C (8 messages, 128 bytes each).
-- Jetson serial commands (`open`, `close`, `set_position N`) work exactly as in claw-driver.
+`open`, `close`, `toggle`, `status`. A tag whose text record says "open"/"close" also
+drives the claw. Every move prints `Gripper OPEN|CLOSE (<source>)`, source = serial,
+voice, startup, or the reader name.
