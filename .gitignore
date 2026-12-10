@@ -318,3 +318,5 @@ packets.txt
 
 # ESP32 Wi-Fi credentials
 nlp-esp32/**/secrets.h
+drone-esp32/include/secrets.h
+drone-esp32/.pio/
