@@ -25,6 +25,10 @@ ABORT_WORDS = ["abort", "kill", "stop", "emergency"]
 ABORT_PHRASES = {"die", "die now"}
 ARM_PHRASES = {"turn on", "turnon", "on", "arm"}
 HINT_WORDS = ["moved", "reported", "located", "spotted", "now in", "is in"]
+# Direct claw control (demo): "open the claw", "close the gripper", "grab", "release".
+CLAW_OPEN = re.compile(r"\b(open|release|let go|drop)\b")
+CLAW_CLOSE = re.compile(r"\b(close|grab|grip|clamp|squeeze)\b")
+CLAW_WORDS = re.compile(r"\b(claw|gripper|grabber|hand|pincer)s?\b")
 
 # Compound directions must come before single ones.
 REGION_PATTERNS = [
@@ -83,6 +87,15 @@ def parse(text: str) -> Optional[tuple[str, dict]]:
 
     if p in ARM_PHRASES:
         return "arm", {}
+
+    # Claw: needs the word "claw" (or similar), or the verb alone ("grab", "open").
+    words = p.split()
+    if CLAW_WORDS.search(p) or len(words) <= 2:
+        opening, closing = CLAW_OPEN.search(p), CLAW_CLOSE.search(p)
+        if opening and not closing:
+            return "claw", {"action": "open"}
+        if closing and not opening:
+            return "claw", {"action": "close"}
 
     size = FIELD_SIZE.search(p)
     if size:

@@ -249,7 +249,7 @@ def _easy(p: str, regex_cmds: list[dict]) -> bool:
         if _AVOID_CUES.search(p) or _ROUTE_CUES.search(p):
             return False
         return colors == 1 and (cmd.get("region") is not None or not _REGIONISH.search(p))
-    return cmd["cmd"] in ("avoid_region", "arm", "set_start_corner", "set_field_size") and colors == 0
+    return cmd["cmd"] in ("avoid_region", "arm", "set_start_corner", "set_field_size", "claw") and colors == 0
 
 
 def _fix_region(region: Optional[str], p: str) -> Optional[str]:
