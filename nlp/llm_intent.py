@@ -226,6 +226,8 @@ _AVOID_CUES = re.compile(r"\b(avoid\w*|stay(?:ing)? (?:out|away|clear)|keep(?:in
                          r"steer clear|don t (?:go|enter|fly)|do not (?:go|enter|fly)|never (?:go|enter)|"
                          r"no fly)\b")
 _ROUTE_CUES = re.compile(r"\b(until|till|before)\b")
+# "arm" starts the mission: only if the leader said so ("Open the clock" was turned into arm).
+_ARM_CUES = re.compile(r"\b(arm|turn on|turnon|power on|start|launch|take ?off|begin|go)\b")
 # Anything that suggests more than one instruction, or a correction: ask the LLM.
 _COMPLEX = re.compile(r"\b(and|then|until|till|while|but|instead|wait|no|not|don t|after|before|also|except)\b|,")
 _REGIONISH = re.compile(r"north|south|east|west|corner|quarter|half|side|wall|center|centre|middle")
@@ -285,6 +287,9 @@ def repair(cmds: list[dict], p: str) -> tuple[Optional[list[dict]], list[str]]:
                 c["stealth"] = said
         if kind == "avoid_region" and not _AVOID_CUES.search(p):
             notes.append(f"dropped avoid {c['region']}: no avoid wording")
+            continue
+        if kind == "arm" and not _ARM_CUES.search(p):
+            notes.append("dropped arm: no start wording")
             continue
         if kind == "route_constraint" and not _ROUTE_CUES.search(p):
             notes.append("dropped route_constraint: no 'until'")

@@ -2,6 +2,9 @@
 # One-click voice demo on the Pi: checks everything, starts the LLM, waits for the
 # drone's ESP32, then opens push-to-talk. Desktop icon: "AVC Voice Demo".
 cd "$(dirname "$0")/.." || exit 1
+mkdir -p logs
+exec > >(tee -a logs/voice_demo.log) 2>&1        # everything shown is also saved (troubleshooting)
+echo "--- $(date) ---"
 MODEL="$HOME/models/qwen2.5-1.5b-instruct-q4_k_m.gguf"
 ok()   { printf '  \e[32m[ok]\e[0m %s\n' "$1"; }
 warn() { printf '  \e[33m[!!]\e[0m %s\n' "$1"; }
@@ -53,4 +56,5 @@ echo
 echo "Say for example:  \"close the claw\"  /  \"open the claw\""
 echo "                  \"retrieve the red box\" then \"turn on\" (James's simulated mission)"
 echo
-exec python3 nlp-pi/ptt_leader.py --send
+python3 -u nlp-pi/ptt_leader.py --send
+echo "[push-to-talk ended with code $?]"

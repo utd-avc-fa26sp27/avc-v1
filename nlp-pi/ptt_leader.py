@@ -30,7 +30,8 @@ MODELS = os.path.expanduser("~/whisper.cpp/models")
 # Biases Whisper toward the words the judges will use.
 PROMPT = ("Leader's intent for a drone. Retrieve the blue, red, yellow or black box, cube or die. "
           "Avoid the northeast, northwest, southeast, southwest quarter of the field. "
-          "Return to the starting zone. Target has changed. Abort the mission.")
+          "Return to the starting zone. Target has changed. Abort the mission. "
+          "Open the claw. Close the claw. Turn on.")
 
 
 def find_mic(preferred="IC800"):
