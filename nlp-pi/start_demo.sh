@@ -35,14 +35,14 @@ if pgrep -x llama-server >/dev/null; then ok "language model already running"; e
     [ "$curl_ok" = 1 ] && ok "language model started" || warn "language model did not start (simple commands still work)"
 fi
 
-echo "  ... waiting for the drone's ESP32 (up to 30 s; power it on now)"
+echo "  ... waiting for the drone's ESP32 (up to 60 s; power it on now)"
 python3 - <<'PY'
 import time, paho.mqtt.client as mqtt
 state = {"s": None}
 c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION1) if hasattr(mqtt, "CallbackAPIVersion") else mqtt.Client()
 c.on_message = lambda cl, u, m: state.update(s=m.payload.decode())
 c.connect("localhost", 1883, 30); c.subscribe("drone/status", 1); c.loop_start()
-end = time.time() + 30
+end = time.time() + 60
 while time.time() < end and state["s"] != "online":
     time.sleep(0.5)
 print("  \033[32m[ok]\033[0m drone ESP32 online" if state["s"] == "online"

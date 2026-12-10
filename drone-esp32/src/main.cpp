@@ -219,9 +219,9 @@ void handleCommand(String cmd)
             Serial.printf("  [%s] SDA=GPIO%d %s, %s\n", r->name, r->sda,
                           r->ready ? "ready" : "offline",
                           r->has_tag ? "tag present" : "no tag");
-        Serial.printf("  Wi-Fi: %s, MQTT: %s\n",
+        Serial.printf("  Wi-Fi: %s (signal %d dBm), MQTT: %s\n",
                       WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString().c_str() : "not connected",
-                      mqtt.connected() ? "connected" : "not connected");
+                      (int)WiFi.RSSI(), mqtt.connected() ? "connected" : "not connected");
     }
     else Serial.println("Unknown command. Use 'open', 'close', 'toggle' or 'status'.");
 }
@@ -272,32 +272,42 @@ void serviceNetwork()
 {
     bool wifiUp = WiFi.status() == WL_CONNECTED;
     if (wifiUp != wifiWasUp) {
-        if (wifiUp) Serial.printf("Wi-Fi: connected, IP %s\n", WiFi.localIP().toString().c_str());
+        if (wifiUp) Serial.printf("Wi-Fi: connected, IP %s, signal %d dBm\n", WiFi.localIP().toString().c_str(), (int)WiFi.RSSI());
         else        Serial.println("Wi-Fi: lost, reconnecting");
         wifiWasUp = wifiUp;
     }
     if (!wifiUp) return;               // auto-reconnect runs in the background
-    if (mqtt.connected()) { mqtt.loop(); return; }
+    static bool mqttWasUp = false;
+    if (mqtt.connected()) { mqtt.loop(); mqttWasUp = true; return; }
+    if (mqttWasUp) {
+        Serial.printf("Voice: lost the Pi (rc=%d, signal %d dBm), reconnecting\n", mqtt.state(), (int)WiFi.RSSI());
+        mqttWasUp = false;
+    }
 
     uint32_t now = millis();
     if (lastMqttAttempt != 0 && now - lastMqttAttempt < 3000) return;
     lastMqttAttempt = now;
 
-    if (brokerIp == IPAddress()) {     // find the Pi by name; a new hotspot address can't break this
-        IPAddress found = MDNS.queryHost(PI_HOSTNAME, 1000);
-        if (found != IPAddress()) brokerIp = found;
+    // Alternate: the Pi found by name (mDNS), then the fixed address from secrets.h.
+    static bool useName = true;
+    String target = MQTT_SERVER;
+    if (useName) {
+        if (brokerIp == IPAddress()) brokerIp = MDNS.queryHost(PI_HOSTNAME, 1000);
+        if (brokerIp != IPAddress()) target = brokerIp.toString();
     }
-    if (brokerIp != IPAddress()) mqtt.setServer(brokerIp, MQTT_PORT);
-    else                         mqtt.setServer(MQTT_SERVER, MQTT_PORT);
+    useName = !useName;
+    static char host[40];
+    strncpy(host, target.c_str(), sizeof(host) - 1);
+    mqtt.setServer(host, MQTT_PORT);
 
     // Last will: the broker announces "offline" for us if we drop off
     if (mqtt.connect(MQTT_CLIENT_ID, STATUS_TOPIC, 1, true, "offline")) {
         mqtt.subscribe(VOICE_TOPIC, 1);
         mqtt.publish(STATUS_TOPIC, "online", true);
         mqtt.publish(CLAW_TOPIC, clawClosed ? "closed" : "opened", true);
-        Serial.println("Voice: connected to the Pi (MQTT)");
+        Serial.printf("Voice: connected to the Pi (MQTT at %s)\n", host);
     } else {
-        Serial.printf("Voice: MQTT connect failed (rc=%d), retrying\n", mqtt.state());
+        Serial.printf("Voice: MQTT connect to %s failed (rc=%d), retrying\n", host, mqtt.state());
         brokerIp = IPAddress();        // look the Pi up again next time
     }
 }
@@ -323,9 +333,12 @@ void setup()
     WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(true);
     WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-    WiFi.setTxPower(WIFI_POWER_11dBm);
+    WiFi.setSleep(false);                 // power saving drops incoming packets (MQTT kept timing out)
+    WiFi.setTxPower(WIFI_POWER_17dBm);    // was 11 dBm in the bridge sketch: too weak, ~50% ping loss
     MDNS.begin("drone-esp32");
     mqtt.setCallback(onVoiceMessage);
+    mqtt.setKeepAlive(30);                // seconds; more slack on a phone hotspot
+    mqtt.setSocketTimeout(5);
 
     Serial.println("Commands: open | close | toggle | status");
     if (TAGS_CONTROL_CLAW) Serial.println("Tags with a text record 'open' or 'close' also drive the claw.");
