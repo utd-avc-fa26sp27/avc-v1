@@ -34,12 +34,25 @@ class DroneBoard:
         self.views = []
 
     @classmethod
-    def open(cls, port="/dev/ttyUSB0", baud=115200, boot_delay=2.0):
+    def open(cls, port="/dev/ttyUSB0", baud=115200, ready_timeout=12.0):
+        """Open the port (this restarts the ESP32) and wait until the firmware says it's
+        ready, so the first claw command isn't lost while it boots and sets up NFC."""
         import serial  # pyserial; only needed for real hardware
 
         handle = serial.Serial(port, baud, timeout=0)
-        time.sleep(boot_delay)          # opening the port resets the ESP32
-        return cls(handle)
+        board = cls(handle)
+        seen = bytearray()
+        start = time.monotonic()
+        while time.monotonic() - start < ready_timeout:
+            waiting = handle.in_waiting
+            if waiting:
+                seen.extend(handle.read(waiting))
+                if b"Commands:" in seen:          # printed at the end of setup()
+                    break
+            time.sleep(0.05)
+        for v in board.views:                     # (none yet) boot text is not for the adapters
+            v.buffer.clear()
+        return board
 
     def view(self):
         v = _View(self)
@@ -85,10 +98,12 @@ class _View:
 class TextClawAdapter:
     """Non-blocking claw control for the drone board's text protocol."""
 
-    def __init__(self, serial_port, travel_time=0.5, reply_timeout=1.0):
+    def __init__(self, serial_port, travel_time=0.5, reply_timeout=3.0, retries=1):
         self.serial_port = serial_port
         self.travel_time = travel_time      # seconds the servo takes after the reply
-        self.reply_timeout = reply_timeout
+        self.reply_timeout = reply_timeout  # the board can be busy reading NFC for a moment
+        self.retries = retries              # resend this many times before FAULT
+        self.tries_left = retries
         self.state = "UNKNOWN"
         self.moving_to = None
         self.command_time = None
@@ -111,15 +126,24 @@ class TextClawAdapter:
             if now - self.reply_time >= self.travel_time:
                 self.state = self.moving_to
         elif now - self.command_time >= self.reply_timeout:
-            self.state = "FAULT"
+            if self.tries_left > 0:             # no reply yet: send it once more
+                self.tries_left -= 1
+                self.send(self.moving_to)
+                self.command_time = now
+            else:
+                self.state = "FAULT"
         return self.state
 
     def has_cube(self, now):
         """PLACEHOLDER, as in ClawAdapter: no sensor, so 'closed' is the best guess."""
         return self.get_state(now) == "CLOSED"
 
-    def start_moving(self, final_state, now):
+    def send(self, final_state):
         self.serial_port.write(("open\n" if final_state == "OPEN" else "close\n").encode())
+
+    def start_moving(self, final_state, now):
+        self.send(final_state)
+        self.tries_left = self.retries
         self.state = "MOVING"
         self.moving_to = final_state
         self.command_time = now

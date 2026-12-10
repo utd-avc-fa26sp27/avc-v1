@@ -26,7 +26,7 @@ class FakePort:
 def setup():
     port = FakePort()
     board = DroneBoard(port)
-    claw = TextClawAdapter(board.view(), travel_time=0.5, reply_timeout=1.0)
+    claw = TextClawAdapter(board.view(), travel_time=0.5, reply_timeout=1.0, retries=1)
     payload = PayloadAdapter(board.view(), log=lambda line: None)
     return port, claw, payload
 
@@ -42,10 +42,21 @@ def test_close_command_and_reply():
     assert claw.has_cube(0.8)
 
 
-def test_no_reply_is_a_fault():
+def test_no_reply_resends_once_then_faults():
     port, claw, _ = setup()
     claw.send_open(0.0)
-    assert claw.get_state(1.5) == "FAULT"
+    assert claw.get_state(1.1) == "MOVING"          # resent
+    assert port.written == b"open\nopen\n"
+    assert claw.get_state(2.2) == "FAULT"
+
+
+def test_late_reply_after_resend_still_succeeds():
+    port, claw, _ = setup()
+    claw.send_close(0.0)
+    claw.get_state(1.1)                              # resend
+    port.incoming.extend(b"Gripper CLOSE (serial)\n")
+    assert claw.get_state(1.5) == "MOVING"
+    assert claw.get_state(2.1) == "CLOSED"
 
 
 def test_voice_move_is_followed():
