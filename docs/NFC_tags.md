@@ -1,4 +1,4 @@
-# NFC tags/ [Sriram]
+# NFC tags
 ESP32 code for reading NFC tags with the M5Stack Unit NFC (U216, ST25R3916 chip). When a tag comes into range, the ESP32 prints its UID and NFC Forum type, then the text or URL records stored on it, to serial.
 
 ```
