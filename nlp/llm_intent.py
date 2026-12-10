@@ -219,6 +219,10 @@ _ASR_FIXES = [
     (r"\b(?:the|a)\s+read\b", lambda m: m.group(0)[:-4] + "red"),
     (r"\bblew\b(?=\s+(?:die|dice|cube|box|block|one|object)\b)", "blue"),
     (r"\bdye\b", "die"),
+    # "claw" misheard (heard on the Pi: clock, cloud, cloth); only right after a claw verb
+    (r"\b(open|close|closed|release|grab|drop|shut)\s+(the\s+|a\s+)?"
+     r"(clock|clocks|cloud|clouds|cloth|clothes|clot|clog|clove|claws|clause|claus|clow|claude|flaw|club|crawl|call)\b",
+     lambda m: m.group(1) + " " + (m.group(2) or "the ") + "claw"),
     (r"\b(north|south)\s+(east|west)\b", r"\1\2"),
 ]
 _STEALTH_WORDS = ["undetected", "quiet", "quietly", "stealth", "unseen", "silent", "low"]

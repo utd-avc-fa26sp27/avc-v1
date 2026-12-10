@@ -81,11 +81,14 @@ def parse(text: str) -> Optional[tuple[str, dict]]:
     if not p:
         return None
 
+    # Whole-command phrases ("turn on", "die") ignore end punctuation ("Turn on.").
+    phrase = p.strip(" .")
+
     # Abort is always checked first.
-    if p in ABORT_PHRASES or _has_any(p, ABORT_WORDS):
+    if phrase in ABORT_PHRASES or _has_any(p, ABORT_WORDS):
         return "abort", {"stealth": "undetected" in p}
 
-    if p in ARM_PHRASES:
+    if phrase in ARM_PHRASES:
         return "arm", {}
 
     # Claw: needs the word "claw" (or similar), or the verb alone ("grab", "open").
