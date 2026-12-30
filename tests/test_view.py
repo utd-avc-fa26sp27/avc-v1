@@ -144,3 +144,16 @@ def test_shorten_and_describe():
         source = "i2c"
         latency_s = 0.0
     assert describe(Heard()) == "i2c 0.00 s: abort (stealth)"
+
+
+def test_camera_coverage_is_one_band_as_wide_as_the_camera_view():
+    mission, view = fly_and_draw(stop_at=lambda m: m.hub.state == State.SEARCH
+                                 and m.search.next_waypoint_index > 1)
+    ax = view.field_axes
+    bands = [line for line in ax.lines if line.get_label() == "camera coverage"]
+    assert len(bands) == 1
+    assert len(bands[0].get_xdata()) == len(view.trail_x)       # every look, no gaps
+    view.figure.canvas.draw()                                   # the scale that's really shown
+    pixels_per_meter = ax.transData.transform((1, 0))[0] - ax.transData.transform((0, 0))[0]
+    width_m = bands[0].get_linewidth() * view.figure.dpi / 72.0 / pixels_per_meter
+    assert abs(width_m - 2 * mission.world.camera_view.view_radius) < 0.02
