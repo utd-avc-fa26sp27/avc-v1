@@ -15,7 +15,7 @@ git clone git@github.com:utd-avc-fa26sp27/avc-v1.git
 cd avc-v1
 python3 -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install "pytest>=8" "matplotlib>=3.8,<3.11" pyserial pymavlink
+pip install -r requirements-laptop.txt
 ```
 
 Then, from the repo root:
@@ -98,7 +98,7 @@ The hub runs 10 times a second and **must never wait**. Every call to another pa
 
 ## Before you change something
 
-- **Run the tests and `python main.py --fast --no-model` before every commit.** Both must pass.
+- **Run the tests and `python main.py --fast --no-model` before every commit.** Both must pass. GitHub also runs them on every pull request: look for the green check or red X before merging.
 - **Don't change message formats** (claw packets, NFC serial lines, voice packets) on one side only. The boards' firmware must match.
 - **Simulated boards must print exactly what the real firmware prints.** That's what lets a real board replace a simulated one.
 - **Passing tests doesn't prove hardware works.** Changes to serial, I2C, MAVLink or camera code need a check in the lab.

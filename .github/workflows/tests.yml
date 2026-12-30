@@ -1,0 +1,61 @@
+# Runs the tests on GitHub for every pull request, and again when main changes.
+#
+# Where to see it: a green check or red X at the bottom of the pull request, or the
+# "Actions" tab. Click a red X, then "Details", to read what failed.
+#
+# What a green check does NOT mean: that the drone is safe to fly. Nothing here
+# touches real hardware, and the vision model is skipped (it's a large download).
+
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:          # adds a "Run workflow" button on the Actions tab
+
+permissions:
+  contents: read              # it only needs to read the code
+
+defaults:
+  run:
+    shell: bash               # also makes a step fail if any part of a "|" line fails
+
+jobs:
+  tests:
+    name: Python ${{ matrix.python }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false        # if one version fails, still finish the other
+      matrix:
+        # 3.10: probably what the Jetson runs (unconfirmed). 3.14: our laptops.
+        # Keep the quotes: without them, 3.10 is read as the number 3.1.
+        python: ["3.10", "3.14"]
+
+    steps:
+      - name: Get the code (without Vision/, about 1 GB the tests don't need)
+        uses: actions/checkout@v6
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/Vision/
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install what the tests need
+        run: python -m pip install -r requirements-laptop.txt
+
+      - name: Run the tests
+        run: python -m pytest -q -rs
+
+      # main.py exits normally even if the mission goes badly, so check the summary too.
+      - name: Fly one simulated mission
+        run: |
+          python main.py --fast --no-model | tee mission.txt
+          grep -q "carrying the black cube" mission.txt
+          grep -q "inside the start zone" mission.txt
