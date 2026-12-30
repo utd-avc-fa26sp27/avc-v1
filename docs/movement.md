@@ -6,6 +6,12 @@ The main library for controlling the drone from the Jetson. Include this in any 
 
 **It only loads where the ZED SDK is installed.** `movement.py` imports `pyzed`, which comes with the SDK, so on a normal laptop the import fails with `No module named 'pyzed'`. It also needs `pymavlink` and `numpy`.
 
+**Before changing `movement.py`, run its tests.** They work on any laptop, with a pretend flight controller and camera, and check the exact messages it sends today:
+```bash
+python -m pytest tests/test_movement.py -v
+```
+Passing means the messages haven't changed. It doesn't prove the drone flies correctly: that needs ArduPilot's simulator, then the lab.
+
 ## Project Setup Instructions
 
 Configure flight paramaters inside `movement.py`

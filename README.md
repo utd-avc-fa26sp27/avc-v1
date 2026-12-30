@@ -15,7 +15,7 @@ git clone git@github.com:utd-avc-fa26sp27/avc-v1.git
 cd avc-v1
 python3 -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install "pytest>=8" "matplotlib>=3.8,<3.11" pyserial
+pip install "pytest>=8" "matplotlib>=3.8,<3.11" pyserial pymavlink
 ```
 
 Then, from the repo root:
