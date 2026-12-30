@@ -104,6 +104,7 @@ Every line either sketch can print about a tag (the 3-reader sketch adds a `[NAM
 | `No NDEF message on tag` / `NDEF message is empty` | formatted, but nothing written to it |
 | `Not an NFC Forum tag (no NDEF support) - ignored` | e.g. a MIFARE Classic card |
 | `Tag seen but not identified - hold it flat and still` | the tag moved during the read. Present it again. |
+| `Type 5 tag seen but could not be selected - hold it flat and still` | the same, for a Type 5 tag |
 | `Failed to check NDEF format` / `Failed to read NDEF message` | a read error, usually because the tag was pulled away mid-read |
 | `Tag removed` | the tag left the field. The next tag will be reported. |
 

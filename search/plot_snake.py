@@ -26,9 +26,9 @@ Command-line options (all optional; defaults match the real competition setup).
     --out       Where to save the image (default plots/snake_plan.png).
 
 Run from the repo root (images go to plots/, which is git-ignored):
-    python tools/plot_snake.py
-    python tools/plot_snake.py --zones "5,4,8,6" --cube yellow,6.4,9.0
-    python tools/plot_snake.py --zones "5,4,8,6;0,3.5,2,4.5" --spacing 1.5 --out zones.png
+    python search/plot_snake.py
+    python search/plot_snake.py --zones "5,4,8,6" --cube yellow,6.4,9.0
+    python search/plot_snake.py --zones "5,4,8,6;0,3.5,2,4.5" --spacing 1.5 --out zones.png
 
 Needs matplotlib:  pip install matplotlib
 """

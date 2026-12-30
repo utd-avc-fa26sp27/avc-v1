@@ -72,7 +72,7 @@ The hub runs 10 times a second and **must never wait**. Every call to another pa
 | `claw/` | Claw firmware (ESP32) and the Jetson code that talks to it |
 | `NFC tags/` | NFC reader firmware (ESP32) |
 | `nlp-pi/`, `nlp-jetson/` | The Raspberry Pi and Jetson halves of the BrainChip voice path |
-| `demo/` | Older demos. Use `main.py` instead; `claw_mission_demo.py` no longer runs |
+| `demo/` | An older demo. Use `main.py` instead |
 | `tools/` | Small scripts for sending test packets to a serial port |
 
 ## Words that confuse newcomers
@@ -118,8 +118,8 @@ The branch `origin/nlp-akida-kws` has 16 commits from December 2026 that are **n
 |---|---|
 | [main.md](docs/main.md) | Running missions: every option, and reading the output |
 | [lab_checklist.md](docs/lab_checklist.md) | Known problems and what to check on hardware |
-| [command_center.md](docs/command_center.md) | How the hub works. Partly out of date: where it disagrees with `hub.py`, trust the code |
-| [adapters/README.md](command_center/adapters/README.md) | The adapters. Partly out of date |
+| [command_center.md](docs/command_center.md) | How the hub works, and what the flight adapter needs |
+| [adapters/README.md](command_center/adapters/README.md) | The adapters: what works and what's missing |
 | [config.md](docs/config.md) | Mission settings |
 | [search.md](docs/search.md), [search-interface-contract.md](docs/search-interface-contract.md) | The search pattern |
 | [nlp.md](docs/nlp.md), [nlp-pi/README.md](nlp-pi/README.md) | Understanding the leader, and the BrainChip voice path |

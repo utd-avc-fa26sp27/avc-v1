@@ -1,6 +1,11 @@
 # movement/movement.py
 The main library for controlling the drone from the Jetson. Include this in any script that controls movement.
 
+> [!Note]
+> The Command Center doesn't use this file yet: `python main.py` flies a simulated drone. See "What the flight adapter needs" in [command_center.md](command_center.md). Read the flight items in the [lab checklist](lab_checklist.md) before flying.
+
+**It only loads where the ZED SDK is installed.** `movement.py` imports `pyzed`, which comes with the SDK, so on a normal laptop the import fails with `No module named 'pyzed'`. It also needs `pymavlink` and `numpy`.
+
 ## Project Setup Instructions
 
 Configure flight paramaters inside `movement.py`
@@ -8,9 +13,12 @@ Configure flight paramaters inside `movement.py`
 - `MAVLINK_BAUD`: the connection rate in bits/sec
 - `MAX_ALTITUDE`: the max altitude the drone should fly in  (meters)
 
-Import the `movement.py` library as follows:
+Import the `movement.py` library as follows, in a script run from the repo root. The examples below call it `dc`:
 ```python
-import drone_control as dc
+import threading
+import time
+
+from movement import movement as dc
 ```
 
 You must first establish a connection to the Cube Orange flight controller before any other functions may be used:
@@ -47,9 +55,30 @@ At this point, the drone is ready to receive flight commands. To configure it fo
 ```python
 if dc.controlMode(cube, "GUIDED") and dc.setArm(cube, 1):
   # we are now configured for flight: issue flight commands here
+  ...
 ```
 
+## Which calls wait
+The hub runs 10 times a second and can't wait for any of these, so this matters for the flight adapter.
+
+| Function | How long it can take | Returns |
+|---|---|---|
+| `connect()` | **Forever,** if the flight controller never answers | the connection |
+| `checkSensors()` | Up to 5 s | `True` or `False` |
+| `controlMode()`, `setArm()`, `takeoff()`, `land()`, `returnToLaunch()` | Up to 3 s, waiting for the flight controller to accept | `True` or `False` |
+| `setEKFOrigin()`, `setVelocity()` | Returns right away | nothing |
+| `moveRelative()` | Returns right away | `False` if the climb is over the limit, otherwise `True` |
+| `startSensorCollection()` | Never returns: run it on its own thread | |
+
+`True` means the flight controller **accepted** the command, not that the drone has finished the move. `moveRelative` doesn't even wait for that: its `True` only means the command was sent.
+
 ## General flight commands
+### `controlMode(cube, mode: str, timeout_s: float = 3.0)`
+- Change the flight mode, e.g. `"GUIDED"` (needed for the commands below) or `"LAND"`
+- `cube`: the cube object created by `connect()`
+### `setArm(cube, armed: int)`
+- Turn the motors on (`1`) or off (`0`)
+- `cube`: the cube object created by `connect()`
 ### `takeoff(cube, altitude: float)`
 - Takeoff to specified altitude
 - `cube`: the cube object created by `connect()`

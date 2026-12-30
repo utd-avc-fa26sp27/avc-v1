@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Draws the snake planner in a set of common scenarios and edge cases.
 #
-# Usage (from anywhere):   bash search/demo_scenarios.sh
+# Usage (from anywhere):   bash search/snake_search_demo.sh
 # Output:                  search/plots/*.png   (git-ignored)
 # Needs:                   python3 and matplotlib  (pip install matplotlib)
 

@@ -19,8 +19,10 @@ from command_center.types import CubeColor, Detection, Pose
 class FakeFlight:
     """Stands in for the flight wrapper around movement/movement.py.
 
-    movement.py today has: connect, setArm, guideMode, takeoff, land.
-    Still needed from it: go_to, hold, and the status checks below.
+    movement.py today has: connect, setArm, controlMode, takeoff, land,
+    moveRelative, setVelocity. Most of them wait for a reply, so the wrapper
+    must not call them on the hub's thread.
+    Still needed: go_to, hold, and the status checks below.
 
     Positions are in the FIELD frame (meters, z up). The real wrapper
     converts to MAVLink NED inside itself; the hub never sees NED.
@@ -42,7 +44,7 @@ class FakeFlight:
         self.last_update_time = None
         self.commands_received = []          # for tests: every command, in order
 
-    # -- pre-flight (movement.py: connect, guideMode, setArm) --
+    # -- pre-flight (movement.py: connect, controlMode, setArm) --
     def prepare(self):
         self.commands_received.append(("prepare",))
         self.prepare_started_at = self.last_update_time if self.last_update_time is not None else 0.0
