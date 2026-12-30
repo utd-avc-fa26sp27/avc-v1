@@ -12,7 +12,7 @@ Everything that changes from one mission to the next lives in a settings file, s
 Edit the file, or override one setting on the command line (the command line wins):
 
 ```bash
-python demo/nlp_claw_mission_demo.py --config config/standard.json --start-corner NE --time-limit 300
+python main.py --config config/standard.json --start-corner NE --time-limit 300
 ```
 
 | Setting | Meaning |

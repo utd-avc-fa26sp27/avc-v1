@@ -9,7 +9,7 @@ It implements [`docs/search-interface-contract.md`](../docs/search-interface-con
 |---|---|
 | `snake_planner.py` | The planner. The only file the command center hub uses. |
 | `plot_snake.py` | Draws one simulated search run as a picture. Demo and debugging only. |
-| `demo_scenarios.sh` | Runs `plot_snake.py` on a set of common scenarios and edge cases. |
+| `snake_search_demo.sh` | Runs `plot_snake.py` on a set of common scenarios and edge cases. |
 | `plots/` | Where the pictures go (git-ignored). |
 
 Tests live in [`tests/test_snake_planner.py`](../tests/test_snake_planner.py).

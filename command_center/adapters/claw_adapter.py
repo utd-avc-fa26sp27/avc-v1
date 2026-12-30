@@ -14,9 +14,12 @@ emergency check freezes too). So this adapter sends a command and returns
 at once, then on each get_state() reads whatever bytes have arrived so far.
 
 Two facts from the firmware review shape the states:
-    - The ESP32 replies "claw_closed" right after TELLING the servo to move,
-      not after it has moved. So CLOSED = reply received + travel_time.
+    - The ESP32 has no way to feel whether the claw really moved. It tells the
+      servo to move, waits a fixed 0.75 s, then replies "claw_closed". This
+      adapter waits travel_time more: CLOSED = reply received + travel_time.
     - No reply within reply_timeout = FAULT (unplugged, crashed, garbled).
+      Two commands sent together take about 1.5 s to answer, longer than
+      reply_timeout: see item 2 in docs/lab_checklist.md.
 """
 
 from __future__ import annotations

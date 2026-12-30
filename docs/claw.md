@@ -170,7 +170,7 @@ The ESP32 also prints plain text (debug output, `NAK`) on the same serial line, 
 - `calculateChecksum(payload)`: the sum of all payload bytes, inverted, kept to 8 bits. The header's checksum field is 2 bytes, but only the low byte is used.
 - `PacketHeader`: packs and unpacks the 8-byte header (`toBytes()` / `PacketHeader.fromBytes(data)`)
 
-## `packet-runner.py` [Hudson Green]
+## `packet_runner.py` [Hudson Green]
 This tool is useful for issuing commands from the Jetson to the ESP32 to control the claw.
 
 Simply run `python packet_runner.py` and you will be presented with options on controlling the claw. Ensure that the ESP32 is connected via USB to the Jetson.
