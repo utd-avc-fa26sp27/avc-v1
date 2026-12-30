@@ -153,12 +153,7 @@ class MissionView:
 
         # camera coverage (clipped to the walls), planned route, flight trail
         if not zoomed:
-            walls = Rectangle((0, 0), width, length, transform=ax.transData)
-            for i in range(0, len(self.trail_x), 6):
-                seen = Circle((self.trail_x[i], self.trail_y[i]), world.camera_view.view_radius,
-                              color=COVERAGE_COLOR, linewidth=0, zorder=1)
-                ax.add_patch(seen)
-                seen.set_clip_path(walls)
+            self.draw_coverage(ax, width, length)
         if hub.state == State.SEARCH:
             remaining = search.waypoints[search.next_waypoint_index:]
             if remaining:
@@ -224,6 +219,26 @@ class MissionView:
         ax.text(0.0, -0.075, "Field x %5.2f  y %5.2f  z %4.2f m   ->   autopilot N %+6.2f  "
                 "E %+6.2f  D %+5.2f m" % (drone.x, drone.y, drone.z, north, east, down),
                 transform=ax.transAxes, fontsize=9.5, color=INK, va="top", family="monospace")
+
+    def draw_coverage(self, ax, width, length):
+        """The floor the camera has passed over: one smooth band along the flight trail.
+
+        It's a single very thick line, as wide as the camera's view. Line widths
+        are in points (1/72 inch), not meters, so measure how big a meter is on
+        screen first. Redone for every picture, so resizing the window is fine.
+        """
+        from matplotlib.patches import Rectangle
+
+        ax.apply_aspect()                                # settle the final scale first
+        left_pixel = ax.transData.transform((0, 0))[0]
+        right_pixel = ax.transData.transform((1, 0))[0]
+        points_per_meter = (right_pixel - left_pixel) * 72.0 / self.figure.dpi
+        view_width_m = 2 * self.mission.world.camera_view.view_radius
+        band, = ax.plot(self.trail_x, self.trail_y, color=COVERAGE_COLOR,
+                        linewidth=view_width_m * points_per_meter,
+                        solid_capstyle="round", solid_joinstyle="round", zorder=1)
+        band.set_label("camera coverage")
+        band.set_clip_path(Rectangle((0, 0), width, length, transform=ax.transData))
 
     # -- the panel -------------------------------------------------------------
 

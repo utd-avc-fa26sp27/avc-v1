@@ -2,7 +2,8 @@
 
 from command_center.hub import State
 from command_center.types import CubeColor
-from main import Mission, MissionLog, main, make_parser, run_fast
+from main import (Mission, MissionLog, main, make_parser, run_fast, run_in_fixed_steps,
+                  run_real_time)
 
 
 def fly(*options):
@@ -74,3 +75,69 @@ def test_i2c_without_a_jetson_explains_instead_of_crashing(capsys, monkeypatch):
     monkeypatch.setattr(i2c_source, "load_i2c_module", no_i2c)
     assert main(["--no-model", "--voice", "i2c"]) == 1
     assert "only works on the Jetson" in capsys.readouterr().out
+
+
+class SlowComputer:
+    """A pretend clock for a computer that needs extra time for every picture."""
+
+    def __init__(self, seconds_per_picture, ticks_per_picture):
+        self.time = 100.0
+        self.seconds_per_picture = seconds_per_picture
+        self.ticks_per_picture = ticks_per_picture
+        self.tick_times = []
+
+    def clock(self):
+        return self.time
+
+    def sleep(self, seconds):
+        self.time = self.time + seconds
+
+    def on_tick(self, mission, now):
+        mission.voice.understand_waiting()       # no background thread in tests
+        self.tick_times.append(now)
+        if len(self.tick_times) % self.ticks_per_picture == 0:
+            self.time = self.time + self.seconds_per_picture
+
+
+def fly_on(computer):
+    args = make_parser().parse_args(["--no-model"])
+    mission = Mission(args, log=MissionLog(echo=False), background_voice=False)
+    end = run_in_fixed_steps(mission, on_tick=computer.on_tick, clock=computer.clock,
+                             sleep=computer.sleep)
+    mission.close()
+    return mission, end
+
+
+def test_a_slow_computer_never_skips_a_camera_look():
+    """The Expo bug: slow drawing made the drone jump ahead and fly past cubes."""
+    computer = SlowComputer(seconds_per_picture=1.5, ticks_per_picture=1)
+    mission, end = fly_on(computer)
+    for i in range(1, len(computer.tick_times)):
+        assert abs(computer.tick_times[i] - computer.tick_times[i - 1] - 0.1) < 0.001
+    assert mission.world.carried.color == CubeColor.BLACK
+    assert mission.hub.landing_margin > 0
+
+
+def test_missed_ticks_are_caught_up_so_the_mission_keeps_real_time():
+    computer = SlowComputer(seconds_per_picture=1.0, ticks_per_picture=20)
+    mission, end = fly_on(computer)
+    real_seconds = computer.time - 100.0
+    assert abs(real_seconds - end) < 1.5
+    assert mission.world.carried.color == CubeColor.BLACK
+
+
+def test_a_real_board_keeps_the_real_clock(monkeypatch):
+    """Replaying ticks quickly would look like a board that stopped answering."""
+    used = []
+    monkeypatch.setattr("main.run_on_wall_clock", lambda mission, on_tick: used.append("wall"))
+    monkeypatch.setattr("main.run_in_fixed_steps", lambda mission, on_tick: used.append("steps"))
+    args = make_parser().parse_args(["--no-model"])
+    mission = Mission(args, log=MissionLog(echo=False), background_voice=False)
+    run_real_time(mission)
+    args.claw = "/dev/ttyUSB0"
+    run_real_time(mission)
+    args.claw = ""
+    args.nfc = "/dev/ttyUSB1"
+    run_real_time(mission)
+    mission.close()
+    assert used == ["steps", "wall", "wall"]

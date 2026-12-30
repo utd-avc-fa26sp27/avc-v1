@@ -43,7 +43,7 @@ import sys
 import time
 
 from command_center.adapters.i2c_voice_source import I2cVoiceSource
-from command_center.hub import Hub, State, run
+from command_center.hub import TICK_HZ, Hub, State, run
 from command_center.mission_config import add_config_options, config_from_options, describe
 from command_center.mission_setup import build_search, build_voice
 from nlp.languageInstructions import regex_only
@@ -53,6 +53,8 @@ from sim.scenario import leader_script, place_cubes
 from sim.world import SimWorld
 
 LIMIT_SECONDS = 900          # a simulated mission never runs longer than this
+MAX_CATCH_UP_SECONDS = 2.0   # after a longer freeze than this, don't replay all of it
+REDRAW_PAUSE_SECONDS = 0.1   # time for the mission between two pictures in the window
 
 
 class MissionLog:
@@ -137,7 +139,54 @@ class Mission:
 
 def run_real_time(mission, on_tick=None):
     """Run at real speed (10 ticks a second), like the drone would.
-    Call mission.start_inputs() first (keyboard / I2C listening)."""
+    Call mission.start_inputs() first (keyboard / I2C listening).
+    Returns the time of the last tick, for the final picture."""
+    if mission.args.claw or mission.args.nfc:
+        return run_on_wall_clock(mission, on_tick)
+    return run_in_fixed_steps(mission, on_tick)
+
+
+def run_in_fixed_steps(mission, on_tick=None, clock=time.monotonic, sleep=time.sleep):
+    """Everything simulated: every tick moves the mission forward by the same step.
+
+    Why: the camera looks once per tick, and Search needs three looks in a row
+    to confirm a cube. If a tick used the time that really passed, a slow
+    computer (busy redrawing the window) would make the drone jump ahead and
+    fly over cubes without seeing them.
+
+    When the computer falls behind, the missed ticks run right after each other
+    until the mission has caught up. After a long freeze it only catches up
+    MAX_CATCH_UP_SECONDS, and the mission simply takes a bit longer.
+
+    clock and sleep are only replaced by tests.
+    """
+    step = 1.0 / TICK_HZ
+    now = 0.0
+    next_tick = clock()
+    while mission.hub.state != State.FINISH:
+        mission.say_scripted_lines(now, interpret_now=False)
+        mission.hub.tick(now)
+        mission.world.update(now)
+        if on_tick is not None:
+            on_tick(mission, now)
+        now = round(now + step, 6)
+
+        next_tick = next_tick + step
+        delay = next_tick - clock()
+        if delay > 0:
+            sleep(delay)
+        elif delay < -MAX_CATCH_UP_SECONDS:
+            next_tick = clock() - MAX_CATCH_UP_SECONDS
+    return now
+
+
+def run_on_wall_clock(mission, on_tick=None):
+    """With a real claw or NFC board: every tick uses the time that really passed.
+
+    A real board answers in real time, so replaying missed ticks quickly would
+    make the hub think the board had stopped answering. The cost: on a slow
+    computer the simulated drone can still jump past a cube.
+    """
     launched_at = time.monotonic()
 
     def each_tick(hub, now):
@@ -147,6 +196,7 @@ def run_real_time(mission, on_tick=None):
             on_tick(mission, now)
 
     run(mission.hub, on_tick=each_tick)
+    return time.monotonic()
 
 
 def run_fast(mission, on_tick=None, step=0.1):
@@ -167,7 +217,7 @@ def run_fast(mission, on_tick=None, step=0.1):
 
 
 def run_window(mission):
-    """Real time, with the live window (redrawn ~5 times a second)."""
+    """Real time, with the live window (redrawn a few times a second)."""
     import matplotlib.pyplot as plt
 
     from sim.view import MissionView
@@ -175,17 +225,19 @@ def run_window(mission):
     plt.ion()
     view = MissionView(plt, mission)
     plt.show(block=False)
-    last_draw = [0.0]
+    last_draw_ended = [0.0]
 
     def redraw(mission, now):
         view.track()
-        if now - last_draw[0] >= 0.2:
-            last_draw[0] = now
+        # Counted from the END of the last picture: on a computer that draws slowly,
+        # this leaves time for the ticks that were missed while drawing.
+        if time.monotonic() - last_draw_ended[0] >= REDRAW_PAUSE_SECONDS:
             view.draw(now)
             plt.pause(0.001)
+            last_draw_ended[0] = time.monotonic()
 
-    run_real_time(mission, on_tick=redraw)
-    view.draw(time.monotonic())
+    end = run_real_time(mission, on_tick=redraw)
+    view.draw(end)
     plt.ioff()
     print("Close the window to exit.", flush=True)
     plt.show()
