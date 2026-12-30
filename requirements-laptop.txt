@@ -1,0 +1,10 @@
+# Everything needed to run the simulation and the tests on a laptop.
+# GitHub installs this too, before it runs the tests (.github/workflows/tests.yml).
+#
+# Not included: the vision model (pip install ultralytics, a large download) and the
+# Jetson-only libraries. See requirements.txt for the full list.
+
+pytest>=8
+matplotlib>=3.8,<3.11
+pyserial
+pymavlink
